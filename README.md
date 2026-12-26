@@ -65,3 +65,7 @@ Le impostazioni hanno il salvataggio in fondo alla pagina senza sovrapposizioni.
 
 ## V5 — indirizzo libero e prezzo fisso
 Un unico campo indirizzo, nessun servizio geografico, nessun supplemento per le nuove prenotazioni. Gli importi storici restano invariati. Contanti e Stripe restano visibili nel flusso cliente; il pagamento online si attiva solo con credenziali live e webhook configurati. Nessuna modalità di prova per nuove prenotazioni.
+
+
+## V7 — calendario multi-selezione
+Nasconde le barre di scorrimento preservando la navigazione. Seleziona date anche in più mesi e blocca o sblocca in una transazione unica; i blocchi da prenotazione non sono modificabili in gruppo. Applica la migrazione `supabase/settings_v7.sql` ai progetti esistenti. Il messaggio cliente è fisso.

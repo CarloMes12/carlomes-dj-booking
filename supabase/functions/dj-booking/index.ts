@@ -2,6 +2,7 @@ import Stripe from "npm:stripe@23.4.0";
 import { db, rpc, eq, adminUser, DBError, serverKey } from "../_shared/db.ts";
 const SITE = "https://carlomes12.github.io/carlomes-dj-booking/";
 const ORIGIN = new URL(SITE).origin;
+const CUSTOMER_NOTICE="Contattami per informazioni su tutti gli eventi.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PACKAGE_NAMES: Record<string,string> = {music:"Solo Musica",karaoke:"Musica + Karaoke",full:"Tutto Compreso"};
 function stripeStatus(){
@@ -14,7 +15,7 @@ function stripeStatus(){
  return "configured";
 }
 function stripeReady(){return stripeStatus()==="configured"}
-async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,travel_enabled:false,travel_cents:0,stripe_ready:stripeReady(),stripe_config_status:stripeStatus(),stripe_mode:"live",addresses_ready:false,manual_addresses_ready:true,address_mode:"manual"}}
+async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0,stripe_ready:stripeReady(),stripe_config_status:stripeStatus(),stripe_mode:"live",addresses_ready:false,manual_addresses_ready:true,address_mode:"manual"}}
 class AppError extends Error{constructor(message:string,public status=400){super(message)}}
 const err=(m:string,s=400):never=>{throw new AppError(m,s)};
 function json(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS","Cache-Control":"no-store","Vary":"Origin"}})}
@@ -131,8 +132,15 @@ Deno.serve(async(req)=>{
      const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
      const [bookings,days,settings]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc"),config()]);return json({bookings,days,settings});
     }
-    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");await rpc("dj_update_config",{p:{...p.settings,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}
+    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");await rpc("dj_update_config",{p:{...p.settings,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}
     if(p.action==="admin_details"){await rpc("dj_admin_details",{p_id:uid(p.id),p_state:text(p.event_state,20),p_note:text(p.admin_note||"",2000,false)});return json({ok:true});}
+    if(p.action==="admin_bulk_days"){
+     if(!["block","unblock"].includes(p.mode)||!Array.isArray(p.dates)||p.dates.length<1||p.dates.length>730)err("Seleziona da 1 a 730 giornate.");
+     const dates=[...new Set<string>(p.dates.map((d:unknown)=>date(d)))].sort();
+     const reason=text(p.reason||"",150,false);
+     try{const count=await rpc("dj_admin_days",{p_action:p.mode,p_days:dates,p_reason:p.mode==="block"?reason:""});return json({count});}
+     catch(e){if(e instanceof DBError&&e.message.includes("DATE_UNAVAILABLE"))err("Una o più giornate non sono più disponibili. Nessuna modifica applicata: controlla la selezione.",409);throw e;}
+    }
     const action=p.action.slice(6);if(!["block","unblock","paid","cancel"].includes(action))err("Operazione non valida.",404);
     await rpc("dj_admin_action",{p_action:action,p_day:["block","unblock"].includes(action)?date(p.date):null,p_reason:text(p.reason||"",150,false),p_id:["paid","cancel"].includes(action)?uid(p.id):null});return json({ok:true});
    }

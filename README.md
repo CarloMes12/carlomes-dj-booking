@@ -55,3 +55,7 @@ Non caricare mai chiavi segrete o file .env su GitHub. La chiave nel browser è 
 - Calendario: data intera, blocchi manuali e apertura dettagli.
 - Impostazioni: modifica prezzo e visibilità dei tre pacchetti, supplemento fuori Bergamo attivo/disattivo, relativo importo, disponibilità nuove prenotazioni, messaggio cliente e metodi di pagamento. Le modifiche sono atomiche; gli importi delle prenotazioni esistenti restano congelati.
 - Quando cambi i prezzi, un cliente con un riepilogo vecchio deve riconfermare il nuovo totale. Non viene addebitato un prezzo diverso da quello visualizzato.
+
+
+## V3 — indirizzi e interfaccia
+L'inserimento manuale di via/civico con ricerca del comune funziona anche senza una chiave Google. I 7.894 comuni sono ricavati dal [file ISTAT del 21 febbraio 2026](https://www.istat.it/classificazione/codici-dei-comuni-delle-province-e-delle-regioni/). Il server controlla il codice del comune, non una provincia impostata dal browser, e ricalcola il supplemento. La via dichiarata non è geocodificata: la dashboard la distingue dagli indirizzi Google. Se viene configurata la chiave Google Places, è disponibile anche l'autocompletamento della via e rimane sempre possibile l'inserimento manuale.

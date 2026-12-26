@@ -1,3 +1,4 @@
+import { towns, townById, normalize } from "../_shared/municipalities.ts";
 import Stripe from "npm:stripe@23.4.0";
 import { db, rpc, eq, adminUser, DBError, serverKey } from "../_shared/db.ts";
 const SITE = "https://carlomes12.github.io/carlomes-dj-booking/";
@@ -5,7 +6,7 @@ const ORIGIN = new URL(SITE).origin;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PACKAGE_NAMES: Record<string,string> = {music:"Solo Musica",karaoke:"Musica + Karaoke",full:"Tutto Compreso"};
 function stripeReady(){const key=Deno.env.get("STRIPE_SECRET_KEY")||"",mode=Deno.env.get("STRIPE_MODE")||"test";return ["test","live"].includes(mode)&&(key.startsWith("rk_"+mode+"_")||key.startsWith("sk_"+mode+"_"))&&!!Deno.env.get("STRIPE_WEBHOOK_SECRET")}
-async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,stripe_ready:stripeReady(),stripe_mode:Deno.env.get("STRIPE_MODE")||"test",addresses_ready:!!Deno.env.get("GOOGLE_MAPS_API_KEY")}}
+async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,stripe_ready:stripeReady(),stripe_mode:Deno.env.get("STRIPE_MODE")||"test",addresses_ready:!!Deno.env.get("GOOGLE_MAPS_API_KEY"),manual_addresses_ready:true}}
 const tripFor=(a:any,c:any)=>c.travel_enabled&&!a.in_bergamo?Number(c.travel_cents):0;
 class AppError extends Error{constructor(message:string,public status=400){super(message)}}
 const err=(m:string,s=400):never=>{throw new AppError(m,s)};
@@ -43,6 +44,13 @@ async function address(placeId:string,session?:string){
  const inBergamo=short==="BG"||/^(provincia di |province of )?bergamo$/i.test(long);
  return {place_id:placeId,address:String(a.formattedAddress).slice(0,300),province:(long||short).slice(0,120),in_bergamo:inBergamo};
 }
+function manualAddress(placeId:string,street:unknown){
+ const town=townById.get(placeId.slice(7));
+ if(!town)err("Seleziona un comune dall’elenco.");
+ const line=text(street,220);
+ if(line.length<3)err("Inserisci via e numero civico.");
+ return {place_id:placeId,address:(line+", "+town.name+" ("+town.code+"), Italia").slice(0,300),province:town.province,in_bergamo:town.code==="BG"};
+}
 function stripeClient(){
  const key=Deno.env.get("STRIPE_SECRET_KEY")||"";
  const mode=Deno.env.get("STRIPE_MODE")||"test";
@@ -75,7 +83,7 @@ async function book(req:Request,p:any){
  const isOnline=p.payment==="stripe";
  const dates=[eventDate,...(end<start&&end!=="00:00"?[shift(eventDate,1)]:[])];
  const holds=await db("dj_days?select=day&day=in.("+dates.join(",")+")");if(holds.length)err("Questa giornata non è più disponibile. Scegline un'altra.",409);
- const found=await address(placeId);
+ const found=placeId.startsWith("manual:")?manualAddress(placeId,p.street):await address(placeId);
  const a={...found,travel_cents:tripFor(found,c)};
  const total=pack.cents+a.travel_cents;
  if(p.expected_total_cents!==total)err("Il costo della trasferta è cambiato. Torna indietro e verifica nuovamente l’indirizzo.",409);
@@ -132,6 +140,13 @@ Deno.serve(async(req)=>{
   switch(p.action){
    case "config": {await throttle(req,"config",240,3600);return json(await config());}
    case "availability":{await throttle(req,"availability",150,3600);const from=date(p.from),to=date(p.to);if(to<from||to>shift(from,100))err("Periodo non valido.");const rows=await db("dj_days?select=day&day=gte."+from+"&day=lt."+to);return json({dates:rows.map((d:any)=>d.day)});}
+   case "municipalities":{
+     await throttle(req,"municipalities",300,3600);
+     const query=normalize(text(p.query,120));
+     if(query.length<2)return json({suggestions:[]});
+     const matches=towns.filter(t=>normalize(t.name+" "+t.code).includes(query)).sort((a,b)=>Number(!normalize(a.name).startsWith(query))-Number(!normalize(b.name).startsWith(query))||Number(b.code==="BG")-Number(a.code==="BG")||a.name.localeCompare(b.name,"it")).slice(0,12);
+     return json({suggestions:matches.map(t=>({...t,in_bergamo:t.code==="BG"}))});
+   }
    case "suggest":{await throttle(req,"suggest",180,3600);const input=text(p.query,220);if(input.length<4)return json({suggestions:[]});const session=uid(p.session);
      const r=await places("places:autocomplete","suggestions.placePrediction.placeId,suggestions.placePrediction.text.text",{input,languageCode:"it",includedRegionCodes:["it"],sessionToken:session});
      return json({suggestions:(r.suggestions||[]).filter((x:any)=>x.placePrediction?.placeId).slice(0,6).map((x:any)=>({id:x.placePrediction.placeId,label:x.placePrediction.text.text}))});}
@@ -143,7 +158,7 @@ Deno.serve(async(req)=>{
     if(!await adminUser(req))err("Accesso riservato. Controlla che il tuo utente sia autorizzato nel database.",403);
     if(p.action==="admin_list"){
      // Token and payment session are deliberately excluded from dashboard responses.
-     const fields="id,code,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
+     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
      const [bookings,days,settings]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc"),config()]);return json({bookings,days,settings});
     }
     if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");await rpc("dj_update_config",{p:p.settings});return json({settings:await config()});}
@@ -164,3 +179,4 @@ Deno.serve(async(req)=>{
   return json({error:"Servizio momentaneamente non disponibile. Riprova più tardi."},503);
  }
 });
+

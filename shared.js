@@ -31,3 +31,46 @@ async function api(action,payload={},token=""){
 }
 function showError(el,message){el.textContent=message||"";el.hidden=!message}
 
+
+
+/* Consistent, site-owned confirmations and notifications. No browser alert dialogs. */
+let confirmPending=null;
+function dismissAppDialog(){if(confirmPending)confirmPending(false)}
+function askConfirm({title,message,detail="",label="Conferma",cancelLabel="Annulla",tone="default"}){
+ if(confirmPending)return Promise.resolve(false);
+ let dialog=$("#cm-confirm");
+ if(!dialog){
+  dialog=document.createElement("dialog");dialog.id="cm-confirm";dialog.className="cm-dialog";
+  dialog.setAttribute("aria-labelledby","cm-confirm-title");dialog.setAttribute("aria-describedby","cm-confirm-message");
+  dialog.innerHTML='<div class="cm-dialog-inner"><button type="button" class="cm-dialog-close" aria-label="Chiudi">×</button><div class="cm-dialog-icon" aria-hidden="true"></div><h2 id="cm-confirm-title"></h2><p id="cm-confirm-message"></p><div class="cm-dialog-detail" hidden></div><div class="cm-dialog-actions"><button type="button" class="button secondary cm-dialog-cancel"></button><button type="button" class="button primary cm-dialog-confirm"></button></div></div>';
+  document.body.append(dialog);
+ }
+ const opener=document.activeElement, cancel=dialog.querySelector(".cm-dialog-cancel"), ok=dialog.querySelector(".cm-dialog-confirm"), extra=dialog.querySelector(".cm-dialog-detail");
+ dialog.dataset.tone=tone;dialog.querySelector(".cm-dialog-icon").textContent=tone==="danger"?"!":tone==="success"?"€":"?";
+ dialog.querySelector("#cm-confirm-title").textContent=title;dialog.querySelector("#cm-confirm-message").textContent=message;
+ extra.textContent=detail;extra.hidden=!detail;cancel.textContent=cancelLabel;ok.textContent=label;
+ ok.className="button "+(tone==="danger"?"danger":"primary")+" cm-dialog-confirm";
+ return new Promise(resolve=>{
+  function finish(result){if(confirmPending!==finish)return;confirmPending=null;if(dialog.open)dialog.close();document.documentElement.classList.remove("cm-modal-open");if(opener?.isConnected&&!opener.disabled)opener.focus({preventScroll:true});resolve(result)}
+  confirmPending=finish;
+  cancel.onclick=()=>finish(false);ok.onclick=()=>finish(true);dialog.querySelector(".cm-dialog-close").onclick=()=>finish(false);
+  dialog.oncancel=e=>{e.preventDefault();finish(false)};
+  dialog.onclose=()=>{if(!dialog.open)finish(false)};
+  dialog.onclick=e=>{if(e.target===dialog){const rect=dialog.getBoundingClientRect();if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)finish(false)}};
+  try{dialog.showModal();document.documentElement.classList.add("cm-modal-open");cancel.focus({preventScroll:true})}catch{finish(false);notifyToast("Impossibile aprire la conferma. Riprova.","error")}
+ });
+}
+let toastTimer;
+function clearToast(){clearTimeout(toastTimer);const box=$("#cm-toast-region");if(box)box.replaceChildren()}
+function notifyToast(message,tone="success"){
+ clearToast();
+ let region=$("#cm-toast-region");if(!region){region=document.createElement("div");region.id="cm-toast-region";region.className="cm-toast-region";document.body.append(region)}
+ const toast=document.createElement("div");toast.className="cm-toast";toast.dataset.tone=tone;toast.setAttribute("role",tone==="error"?"alert":"status");
+ const icon=document.createElement("span");icon.className="cm-toast-icon";icon.setAttribute("aria-hidden","true");icon.textContent=tone==="error"?"!":tone==="success"?"✓":"i";
+ const body=document.createElement("div");const heading=document.createElement("strong");heading.textContent=tone==="error"?"Attenzione":tone==="success"?"Completato":"Informazione";const copy=document.createElement("p");copy.textContent=String(message);body.append(heading,copy);
+ const close=document.createElement("button");close.type="button";close.className="cm-toast-close";close.textContent="×";close.setAttribute("aria-label","Chiudi notifica");close.onclick=clearToast;
+ toast.append(icon,body,close);region.append(toast);
+ if(tone!=="error")toastTimer=setTimeout(clearToast,4500);
+}
+/* Form validation stays inside the interface, even when a built-in constraint fails. */
+function formIssue(form){const field=Array.from(form.elements).find(el=>el.willValidate&&!el.validity.valid);if(!field)return null;const label=field.closest("label")?.querySelector(".field-label")?.textContent||field.closest("label")?.textContent?.trim()||field.name||"Campo";let message=field.validity.valueMissing?"Compila questo campo.":field.validity.typeMismatch?"Inserisci un valore valido.":field.validity.rangeUnderflow||field.validity.rangeOverflow?"Il valore è fuori dai limiti consentiti.":field.validity.stepMismatch?"Inserisci un valore valido.":"Controlla il valore inserito.";field.focus();return label+": "+message}

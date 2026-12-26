@@ -22,11 +22,12 @@ function calendar(month,selected,states,{admin=false}={}){
  for(let i=0;i<offset;i++)html+='<span></span>';
  for(let day=1;day<=last;day++){const date=month.slice(0,8)+String(day).padStart(2,"0");const state=states[date]||"";const unavailable=date<today()||!!state;
  let cls=["day",date===today()?"today":"",date===selected?"selected":"",date<today()?"past":"",admin?state:state?"unavailable":""].filter(Boolean).join(" ");
- html+='<button type="button" class="'+cls+'" data-date="'+date+'" aria-label="'+esc(dateLabel(date)+(state?", non disponibile":""))+'" aria-pressed="'+(date===selected)+'" '+(!admin&&unavailable?"disabled":"")+'>'+day+'</button>'}
+ html+='<button type="button" class="'+cls+'" data-date="'+date+'" aria-label="'+esc(dateLabel(date)+(state?", "+(admin?({reserved:"prenotato",blocked:"bloccato",pending:"in verifica"}[state]||"non disponibile"):"non disponibile"):""))+'" aria-pressed="'+(date===selected)+'" '+(!admin&&unavailable?"disabled":"")+'>'+day+'</button>'}
  return html+"</div>";
 }
 async function api(action,payload={},token=""){
  let response;try{response=await fetch(CONFIG.url+"/functions/v1/dj-booking",{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.key,...(token?{"Authorization":"Bearer "+token}:{})},body:JSON.stringify({action,...payload})})}catch{throw new Error("Connessione non disponibile. Riprova tra poco.")}
- const body=await response.json().catch(()=>({}));if(!response.ok||body.error)throw new Error(body.error||body.message||"Servizio non ancora disponibile ("+response.status+").");return body;
+ const body=await response.json().catch(()=>({}));if(!response.ok||body.error){const e=new Error(body.error||body.message||"Servizio non ancora disponibile ("+response.status+").");e.status=response.status;throw e;}return body;
 }
 function showError(el,message){el.textContent=message||"";el.hidden=!message}
+

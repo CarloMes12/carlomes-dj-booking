@@ -4,8 +4,17 @@ const SITE = "https://carlomes12.github.io/carlomes-dj-booking/";
 const ORIGIN = new URL(SITE).origin;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PACKAGE_NAMES: Record<string,string> = {music:"Solo Musica",karaoke:"Musica + Karaoke",full:"Tutto Compreso"};
-function stripeReady(){const key=Deno.env.get("STRIPE_SECRET_KEY")||"",mode=Deno.env.get("STRIPE_MODE")||"live";return mode==="live"&&(key.startsWith("rk_live_")||key.startsWith("sk_live_"))&&!!Deno.env.get("STRIPE_WEBHOOK_SECRET")?.startsWith("whsec_")}
-async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,travel_enabled:false,travel_cents:0,stripe_ready:stripeReady(),stripe_mode:"live",addresses_ready:false,manual_addresses_ready:true,address_mode:"manual"}}
+function stripeStatus(){
+ const key=(Deno.env.get("STRIPE_SECRET_KEY")||"").trim(), mode=(Deno.env.get("STRIPE_MODE")||"live").trim(), webhook=(Deno.env.get("STRIPE_WEBHOOK_SECRET")||"").trim();
+ if(mode!=="live")return "mode_not_live";
+ if(!key)return "missing_api_key";
+ if(!(key.startsWith("rk_live_")||key.startsWith("sk_live_")))return "api_key_not_live";
+ if(!webhook)return "missing_webhook_secret";
+ if(!webhook.startsWith("whsec_"))return "invalid_webhook_prefix";
+ return "configured";
+}
+function stripeReady(){return stripeStatus()==="configured"}
+async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,travel_enabled:false,travel_cents:0,stripe_ready:stripeReady(),stripe_config_status:stripeStatus(),stripe_mode:"live",addresses_ready:false,manual_addresses_ready:true,address_mode:"manual"}}
 class AppError extends Error{constructor(message:string,public status=400){super(message)}}
 const err=(m:string,s=400):never=>{throw new AppError(m,s)};
 function json(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS","Cache-Control":"no-store","Vary":"Origin"}})}
@@ -25,7 +34,7 @@ async function throttle(req:Request,action:string,limit:number,seconds:number){
  if(allowed!==true)err("Troppe richieste. Attendi prima di riprovare.",429);
 }
 function stripeClient(){
- const key=Deno.env.get("STRIPE_SECRET_KEY")||"";
+ const key=(Deno.env.get("STRIPE_SECRET_KEY")||"").trim();
  const mode="live";
  if(!stripeReady())err("Pagamento online non ancora configurato. Puoi scegliere i contanti.",503);
  return {stripe:new Stripe(key,{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient()}),mode};

@@ -3,8 +3,8 @@ import { db, eq, rpc } from "../_shared/db.ts";
 const EVENTS=new Set(["checkout.session.completed","checkout.session.async_payment_succeeded","checkout.session.async_payment_failed","checkout.session.expired"]);
 Deno.serve(async(req)=>{
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
- const webhookSecret=Deno.env.get("STRIPE_WEBHOOK_SECRET"),key=Deno.env.get("STRIPE_SECRET_KEY");
- if(!webhookSecret?.startsWith("whsec_")||!(key?.startsWith("sk_live_")||key?.startsWith("rk_live_"))||(Deno.env.get("STRIPE_MODE")||"live")!=="live")return new Response("Not configured",{status:503});
+ const webhookSecret=(Deno.env.get("STRIPE_WEBHOOK_SECRET")||"").trim(),key=(Deno.env.get("STRIPE_SECRET_KEY")||"").trim();
+ if(!webhookSecret?.startsWith("whsec_")||!(key?.startsWith("sk_live_")||key?.startsWith("rk_live_"))||(Deno.env.get("STRIPE_MODE")||"live").trim()!=="live")return new Response("Not configured",{status:503});
  let event:Stripe.Event;
  let stripe:Stripe;
  try{

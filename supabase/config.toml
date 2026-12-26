@@ -1,0 +1,5 @@
+[functions.dj-booking]
+verify_jwt = false
+
+[functions.dj-stripe-webhook]
+verify_jwt = false

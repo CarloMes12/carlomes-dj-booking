@@ -4,18 +4,18 @@ const EVENTS=new Set(["checkout.session.completed","checkout.session.async_payme
 Deno.serve(async(req)=>{
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const webhookSecret=Deno.env.get("STRIPE_WEBHOOK_SECRET"),key=Deno.env.get("STRIPE_SECRET_KEY");
- if(!webhookSecret||!key)return new Response("Not configured",{status:503});
+ if(!webhookSecret?.startsWith("whsec_")||!(key?.startsWith("sk_live_")||key?.startsWith("rk_live_"))||(Deno.env.get("STRIPE_MODE")||"live")!=="live")return new Response("Not configured",{status:503});
  let event:Stripe.Event;
  let stripe:Stripe;
  try{
  stripe=new Stripe(key,{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient()});
  event=await stripe.webhooks.constructEventAsync(await req.text(),req.headers.get("stripe-signature")||"",webhookSecret,undefined,Stripe.createSubtleCryptoProvider());
  }catch{return new Response("Invalid signature",{status:400})}
- if(!EVENTS.has(event.type))return new Response("Ignored");
+ if(!event.livemode||!EVENTS.has(event.type))return new Response("Ignored");
  const incoming=event.data.object as Stripe.Checkout.Session;
  let s:Stripe.Checkout.Session;
  try{s=await stripe.checkout.sessions.retrieve(incoming.id)}catch{return new Response("Retry",{status:500})}
- if(s.metadata?.application!=="carlomes-dj-booking"||!s.metadata?.booking_id)return new Response("Ignored");
+ if(!s.livemode||s.metadata?.application!=="carlomes-dj-booking"||!s.metadata?.booking_id)return new Response("Ignored");
  try{
  const d=await db("dj_bookings?select=id&id="+eq(s.metadata.booking_id)+"&limit=1");
  // An abandoned checkout could expire before a reservation was made.

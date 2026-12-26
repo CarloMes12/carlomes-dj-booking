@@ -3,9 +3,10 @@ import { db, rpc, eq, adminUser, DBError, serverKey } from "../_shared/db.ts";
 const SITE = "https://carlomes12.github.io/carlomes-dj-booking/";
 const ORIGIN = new URL(SITE).origin;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PACKAGES: Record<string,{name:string,cents:number}> = {
- music:{name:"Solo Musica",cents:5000},karaoke:{name:"Musica + Karaoke",cents:10000},full:{name:"Tutto Compreso",cents:15000}
-};
+const PACKAGE_NAMES: Record<string,string> = {music:"Solo Musica",karaoke:"Musica + Karaoke",full:"Tutto Compreso"};
+function stripeReady(){const key=Deno.env.get("STRIPE_SECRET_KEY")||"",mode=Deno.env.get("STRIPE_MODE")||"test";return ["test","live"].includes(mode)&&(key.startsWith("rk_"+mode+"_")||key.startsWith("sk_"+mode+"_"))&&!!Deno.env.get("STRIPE_WEBHOOK_SECRET")}
+async function config(){const c=await rpc("dj_get_config",{});if(!c||!Array.isArray(c.packages))err("Impostazioni non disponibili.",503);return {...c,stripe_ready:stripeReady(),stripe_mode:Deno.env.get("STRIPE_MODE")||"test",addresses_ready:!!Deno.env.get("GOOGLE_MAPS_API_KEY")}}
+const tripFor=(a:any,c:any)=>c.travel_enabled&&!a.in_bergamo?Number(c.travel_cents):0;
 class AppError extends Error{constructor(message:string,public status=400){super(message)}}
 const err=(m:string,s=400):never=>{throw new AppError(m,s)};
 function json(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS","Cache-Control":"no-store","Vary":"Origin"}})}
@@ -40,7 +41,7 @@ async function address(placeId:string,session?:string){
  if(!get("street_number")&&!get("route")&&!get("premise"))err("Seleziona una via o un locale preciso, non soltanto il comune.");
  const short=String(province.shortText||"").trim().toUpperCase(),long=String(province.longText||"").trim();
  const inBergamo=short==="BG"||/^(provincia di |province of )?bergamo$/i.test(long);
- return {place_id:placeId,address:String(a.formattedAddress).slice(0,300),province:(long||short).slice(0,120),in_bergamo:inBergamo,travel_cents:inBergamo?0:2000};
+ return {place_id:placeId,address:String(a.formattedAddress).slice(0,300),province:(long||short).slice(0,120),in_bergamo:inBergamo};
 }
 function stripeClient(){
  const key=Deno.env.get("STRIPE_SECRET_KEY")||"";
@@ -63,12 +64,19 @@ async function book(req:Request,p:any){
  const first=text(p.first,70),last=text(p.last,70),email=text(p.email,254),phone=text(p.phone,32),type=text(p.type,100),placeId=text(p.place_id,250);
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!/^[+\d][\d\s().-]{5,31}$/.test(phone))err("Indirizzo email o numero di telefono non valido.");
  const guests=p.guests==null?null:Number(p.guests);if(guests!==null&&(!Number.isInteger(guests)||guests<1||guests>10000))err("Numero invitati non valido.");
- const pack=PACKAGES[p.package_id];if(!pack||!["cash","stripe"].includes(p.payment))err("Pacchetto o metodo di pagamento non valido.");
+ const c=await config();
+ if(!c.accepting_bookings)err("Le prenotazioni sono temporaneamente sospese.",409);
+ if(Number(p.price_revision)!==Number(c.revision))err("Le impostazioni o i prezzi sono cambiati. Controlla nuovamente il riepilogo.",409);
+ const offer=c.packages.find((x:any)=>x.id===p.package_id&&x.enabled);
+ const pack=offer&&Object.hasOwn(PACKAGE_NAMES,p.package_id)?{name:PACKAGE_NAMES[p.package_id],cents:offer.price_cents}:null;
+ if(!pack||!["cash","stripe"].includes(p.payment))err("Pacchetto o metodo di pagamento non disponibile.");
+ if(p.payment==="cash"&&!c.cash_enabled||p.payment==="stripe"&&(!c.stripe_enabled||!c.stripe_ready))err("Metodo di pagamento non disponibile.",409);
  const venue=text(p.venue||"",120,false),songs=text(p.songs||"",1000,false),notes=text(p.notes||"",1000,false);
  const isOnline=p.payment==="stripe";
  const dates=[eventDate,...(end<start&&end!=="00:00"?[shift(eventDate,1)]:[])];
  const holds=await db("dj_days?select=day&day=in.("+dates.join(",")+")");if(holds.length)err("Questa giornata non è più disponibile. Scegline un'altra.",409);
- const a=await address(placeId);
+ const found=await address(placeId);
+ const a={...found,travel_cents:tripFor(found,c)};
  const total=pack.cents+a.travel_cents;
  if(p.expected_total_cents!==total)err("Il costo della trasferta è cambiato. Torna indietro e verifica nuovamente l’indirizzo.",409);
  let mode:string|null=null,session:any=null,stripe:Stripe|null=null;
@@ -97,12 +105,13 @@ async function book(req:Request,p:any){
  }
  let b:any;
  try{
-  const result=await rpc("dj_reserve",{p:{id,token,date:eventDate,start,end,first,last,email,phone,type,guests,venue,address:a.address,province:a.province,in_bergamo:a.in_bergamo,place_id:placeId,songs,notes,package_id:p.package_id,payment:p.payment,stripe_mode:mode,stripe_session_id:session?.id||null}});
+  const result=await rpc("dj_reserve",{p:{id,token,date:eventDate,start,end,first,last,email,phone,type,guests,venue,address:a.address,province:a.province,in_bergamo:a.in_bergamo,place_id:placeId,songs,notes,package_id:p.package_id,payment:p.payment,price_revision:c.revision,expected_total_cents:total,stripe_mode:mode,stripe_session_id:session?.id||null}});
   b=Array.isArray(result)?result[0]:result;
  }catch(e){
   // If the database explicitly rejects this date, this checkout was never shared.
-  if(e instanceof DBError&&e.message.includes("DATE_UNAVAILABLE")){
+  if(e instanceof DBError&&/DATE_UNAVAILABLE|PRICE_CHANGED|BOOKING_DISABLED/.test(e.message)){
    if(stripe&&session?.id){try{await stripe.checkout.sessions.expire(session.id)}catch{/* Later reconciliation; checkout URL unshared. */}}
+   if(e.message.includes("PRICE_CHANGED")||e.message.includes("BOOKING_DISABLED"))err("Le impostazioni o i prezzi sono cambiati. Controlla nuovamente il riepilogo.",409);
    err("Questa giornata è appena stata prenotata o bloccata. Scegline un'altra.",409);
   }
   throw e;
@@ -121,11 +130,12 @@ Deno.serve(async(req)=>{
   let p:any;try{p=JSON.parse(raw)}catch{return json({error:"Richiesta non valida."},400)}
   if(!p||typeof p.action!=="string")err("Richiesta non valida.");
   switch(p.action){
+   case "config": {await throttle(req,"config",240,3600);return json(await config());}
    case "availability":{await throttle(req,"availability",150,3600);const from=date(p.from),to=date(p.to);if(to<from||to>shift(from,100))err("Periodo non valido.");const rows=await db("dj_days?select=day&day=gte."+from+"&day=lt."+to);return json({dates:rows.map((d:any)=>d.day)});}
    case "suggest":{await throttle(req,"suggest",180,3600);const input=text(p.query,220);if(input.length<4)return json({suggestions:[]});const session=uid(p.session);
      const r=await places("places:autocomplete","suggestions.placePrediction.placeId,suggestions.placePrediction.text.text",{input,languageCode:"it",includedRegionCodes:["it"],sessionToken:session});
      return json({suggestions:(r.suggestions||[]).filter((x:any)=>x.placePrediction?.placeId).slice(0,6).map((x:any)=>({id:x.placePrediction.placeId,label:x.placePrediction.text.text}))});}
-   case "address":{await throttle(req,"address",60,3600);const a=await address(text(p.place_id,250),uid(p.session));return json(a);}
+   case "address":{await throttle(req,"address",60,3600);const a=await address(text(p.place_id,250),uid(p.session));const c=await config();return json({...a,travel_cents:tripFor(a,c),price_revision:c.revision});}
    case "book":return json(await book(req,p));
    case "status":{await throttle(req,"status",300,3600);const b=await existing(uid(p.token));if(!b||b.id!==uid(p.id))err("Prenotazione non trovata.",404);return json(publicBooking(b));}
    default:{
@@ -133,9 +143,11 @@ Deno.serve(async(req)=>{
     if(!await adminUser(req))err("Accesso riservato. Controlla che il tuo utente sia autorizzato nel database.",403);
     if(p.action==="admin_list"){
      // Token and payment session are deliberately excluded from dashboard responses.
-     const fields="id,code,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,payment,payment_state,status,created_at,paid_at";
-     const [bookings,days]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc")]);return json({bookings,days});
+     const fields="id,code,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
+     const [bookings,days,settings]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc"),config()]);return json({bookings,days,settings});
     }
+    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");await rpc("dj_update_config",{p:p.settings});return json({settings:await config()});}
+    if(p.action==="admin_details"){await rpc("dj_admin_details",{p_id:uid(p.id),p_state:text(p.event_state,20),p_note:text(p.admin_note||"",2000,false)});return json({ok:true});}
     const action=p.action.slice(6);if(!["block","unblock","paid","cancel"].includes(action))err("Operazione non valida.",404);
     await rpc("dj_admin_action",{p_action:action,p_day:["block","unblock"].includes(action)?date(p.date):null,p_reason:text(p.reason||"",150,false),p_id:["paid","cancel"].includes(action)?uid(p.id):null});return json({ok:true});
    }
@@ -144,6 +156,8 @@ Deno.serve(async(req)=>{
   if(e instanceof AppError)return json({error:e.message},e.status);
   if(e instanceof DBError){
    if(e.message.includes("DATE_UNAVAILABLE")||e.detail?.code==="23505")return json({error:"Giornata già occupata."},409);
+   if(e.message.includes("CONFIG_CHANGED"))return json({error:"Le impostazioni sono cambiate. Aggiorna la dashboard e riprova."},409);
+   if(e.message.includes("INVALID_SETTINGS")||e.detail?.code==="23514")return json({error:"Controlla i prezzi e lascia almeno un pacchetto e un metodo di pagamento attivi."},400);
    if(e.message.includes("INVALID_DATE")||e.message.includes("INVALID_STATE"))return json({error:"Operazione non disponibile. Aggiorna i dati e riprova."},409);
   }
   console.error("DJ booking request failed", e instanceof DBError?e.status:e instanceof Error?e.name:"unknown");

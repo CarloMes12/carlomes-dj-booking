@@ -8,7 +8,7 @@ Sito pubblico e dashboard privata per prenotare eventi DJ.
 - `supabase/schema.sql`: schema database e funzioni transazionali.
 - `supabase/functions/`: API pubblica e amministrativa, integrazione Google Places e Stripe Checkout + webhook.
 
-## Prezzi
+## Prezzi iniziali (modificabili dalla dashboard)
 | Pacchetto | Provincia di Bergamo | Fuori provincia |
 |---|---:|---:|
 | Solo Musica | €50 | €70 |
@@ -18,7 +18,7 @@ Sito pubblico e dashboard privata per prenotare eventi DJ.
 Una festa riserva tutta la giornata. Se termina dopo la mezzanotte, riserva anche il giorno successivo; se termina esattamente alle 00:00 no. L'ora non determina il prezzo. Le date sono gestite nel fuso Europe/Rome. Il database rende impossibile occupare contemporaneamente la stessa data per due eventi diversi o per un blocco manuale.
 
 ## Configurazione (prima di pubblicare)
-1. Nel progetto Supabase indicato in `shared.js`, esegui il file `supabase/schema.sql` nell'SQL Editor. Il progetto deve essere dedicato a questo sito. Non eseguire su altri progetti.
+1. Nel progetto Supabase indicato in `shared.js`, esegui il file `supabase/schema.sql` nell'SQL Editor, poi `supabase/settings_v2.sql` per prezzi dinamici e impostazioni. Se il progetto è già configurato, NON ripetere queste migrazioni. Il progetto deve essere dedicato a questo sito. Non eseguire su altri progetti.
 2. In Authentication → Users crea un utente amministratore con e-mail e password. Disabilita la registrazione pubblica di nuovi utenti se non serve. Nell'SQL Editor, autorizza esclusivamente quell'utente sostituendo l'indirizzo di esempio:
    ```sql
    insert into public.dj_admins(user_id)
@@ -47,3 +47,11 @@ Una festa riserva tutta la giornata. Se termina dopo la mezzanotte, riserva anch
 
 ### Sicurezza
 Non caricare mai chiavi segrete o file .env su GitHub. La chiave nel browser è deliberatamente pubblicabile e non ha accesso alle tabelle. L'ID di prenotazione non autorizza la lettura; lo stato cliente richiede anche il token casuale conservato nella sessione del browser. Le statistiche escludono gli incassi di prova; non sono un rendiconto fiscale e non includono rimborsi esterni. Le sessioni in attesa sono visibili separatamente. La dashboard permette l'annullamento solo per prenotazioni in contanti non incassate e registra l'incasso manuale.
+
+
+## DJ Manager V2
+- Panoramica: prossime feste, incassi reali, contanti ancora da incassare, controlli servizi e ripartizione pacchetti.
+- Prenotazioni: ricerca, date e stati, scheda completa con contatti, posizione, preferenze, importi e note interne; stato organizzazione separato dal pagamento.
+- Calendario: data intera, blocchi manuali e apertura dettagli.
+- Impostazioni: modifica prezzo e visibilità dei tre pacchetti, supplemento fuori Bergamo attivo/disattivo, relativo importo, disponibilità nuove prenotazioni, messaggio cliente e metodi di pagamento. Le modifiche sono atomiche; gli importi delle prenotazioni esistenti restano congelati.
+- Quando cambi i prezzi, un cliente con un riepilogo vecchio deve riconfermare il nuovo totale. Non viene addebitato un prezzo diverso da quello visualizzato.

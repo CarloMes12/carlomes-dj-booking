@@ -364,3 +364,28 @@ input[type=checkbox]{accent-color:var(--ink);}
   .client-v2 .topbar .brand {grid-column:2;}
   .progress-item {font-size:9px;}
 }
+
+/* V12 — e-mail console and per-booking history */
+.mail-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.mail-section-heading h2,.mail-section-heading h3,.mail-section-heading p{margin:0}
+.mail-status{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px;border:1px solid #e3d9ac;border-radius:16px;background:#fff0c8}
+.mail-status p{margin:4px 0 0;color:#6b603f;font-size:13px}
+.mail-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.mail-stats>div{background:#e8e4fa;border-radius:14px;padding:17px;border:1px solid #dcd5ef}
+.mail-stats>div:first-child{background:#e2f1e2;border-color:#cddfcf}
+.mail-stats>div:last-child{background:#fae3e5;border-color:#edcdd0}
+.mail-stats small{display:block;color:#544e63;font-weight:600;margin-bottom:8px}
+.mail-stats strong{font-size:clamp(23px,3vw,34px);line-height:1.1}
+.mail-schedule{padding:18px 20px;margin-bottom:24px;border:1px solid #ded9e9;border-radius:16px;background:#f6f3fb}
+.mail-schedule h3{margin:0 0 10px}
+.mail-schedule>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #e4dfea;font-size:14px}
+.mail-schedule>div:last-child{border:0}
+.mail-list{display:grid;gap:8px}
+.mail-row{display:flex;align-items:center;gap:12px;padding:12px;background:#f8f6fc;border:1px solid #e3deed;border-radius:12px;min-width:0}
+.mail-row-icon{display:grid;place-items:center;flex:0 0 34px;height:34px;background:#ffe29a;border-radius:10px;font-size:18px;color:#43391f}
+.mail-row-copy{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+.mail-row-copy span,.mail-row-copy small{color:#625b72;font-size:12px}
+.mail-row .pill{white-space:normal;text-align:center;flex-shrink:0;max-width:115px}
+.mail-empty{display:grid;gap:7px;place-items:center;text-align:center;color:#625b72;padding:30px 12px;border:1px dashed #d3cbdf;border-radius:14px}
+.booking-mail-log{margin-top:24px;border-top:1px solid #e1dce9;padding-top:20px}
+@media(max-width:600px){.mail-row{flex-wrap:wrap;gap:8px}.mail-row-icon{flex-basis:30px;height:30px}.mail-row .pill{max-width:95px;font-size:11px}.mail-open{margin-left:auto}.mail-stats>div{padding:12px 9px}.mail-status{padding:14px}.mail-section-heading{gap:7px}}

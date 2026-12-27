@@ -18,7 +18,7 @@ function clearPrivateView(){
  dismissAppDialog();closeBookingEditor();clearToast();bulkDates.clear();bulkReason="";bulkMode="block";selected="";month=monthOf();
  accessToken="";bookings=[];days={};settings=null;settingsDirty=false;selectedBooking="";working=false;
  $("#manager").hidden=true;$("#logout").hidden=true;$("#session-loading").hidden=true;$("#login").hidden=false;
- for(const id of ["#bookings","#booking-detail","#day-detail","#bulk-panel","#settings-form","#upcoming","#metrics","#services","#package-chart","#admin-calendar","#week-reminders","#monthly-stats"])$(id)?.replaceChildren();
+ for(const id of ["#bookings","#booking-detail","#day-detail","#bulk-panel","#settings-form","#upcoming","#metrics","#services","#package-chart","#admin-calendar","#week-reminders","#monthly-stats","#email-console"])$(id)?.replaceChildren();
  $("#total-count").textContent="0";$("#search").value="";$("#resume-session").hidden=true;
 }
 function showManager(){ $("#session-loading").hidden=true;$("#login").hidden=true;$("#manager").hidden=false;$("#logout").hidden=false;$("#resume-session").hidden=true;switchView("overview",true) }
@@ -51,8 +51,8 @@ async function admin(action,payload={}){
    if(!$("#manager").hidden){sessionGeneration++;clearPrivateView();await authClient.auth.signOut({scope:"local"}).catch(()=>{});}
  }throw e;}
 }
-const VIEWS={overview:["Regia eventi","Organizza le tue feste, controlla prenotazioni e incassi."],bookings:["Prenotazioni","Tutti i clienti e ogni dettaglio dei tuoi eventi."],calendar:["Calendario","Organizza la tua disponibilità, anche per più mesi."],settings:["Impostazioni","Personalizza pacchetti, prezzi e pagamenti."]};
-async function switchView(name,force=false){if(!VIEWS[name])return false;if(!force&&view==="settings"&&settingsDirty&&name!==view){const generation=sessionGeneration;if(!await askConfirm({title:"Modifiche non salvate",message:"Se cambi sezione, le modifiche alle impostazioni andranno perse.",label:"Esci senza salvare",cancelLabel:"Resta qui",tone:"danger"})||generation!==sessionGeneration)return false;}view=name;if(name!=="settings")settingsDirty=false;document.querySelectorAll(".manager-view").forEach(s=>s.hidden=s.id!=="view-"+name);document.querySelectorAll("[data-view]").forEach(b=>{b.classList.toggle("active",b.dataset.view===name);b.setAttribute("aria-current",b.dataset.view===name?"page":"false")});$("#view-title").textContent=VIEWS[name][0];$("#view-description").textContent=VIEWS[name][1];if(name==="overview")renderOverview();if(name==="bookings"){renderBookings();renderDetails()}if(name==="calendar")renderCalendar();if(name==="settings"&&!settingsDirty)renderSettings();enhanceSelects();if(!force)window.scrollTo({top:0,behavior:"instant"});return true}
+const VIEWS={overview:["Regia eventi","Organizza le tue feste, controlla prenotazioni e incassi."],bookings:["Prenotazioni","Tutti i clienti e ogni dettaglio dei tuoi eventi."],calendar:["Calendario","Organizza la tua disponibilità, anche per più mesi."],emails:["E-mail automatiche","Controlla le conferme, i promemoria e lo stato degli invii."],settings:["Impostazioni","Personalizza pacchetti, prezzi e pagamenti."]};
+async function switchView(name,force=false){if(!VIEWS[name])return false;if(!force&&view==="settings"&&settingsDirty&&name!==view){const generation=sessionGeneration;if(!await askConfirm({title:"Modifiche non salvate",message:"Se cambi sezione, le modifiche alle impostazioni andranno perse.",label:"Esci senza salvare",cancelLabel:"Resta qui",tone:"danger"})||generation!==sessionGeneration)return false;}view=name;if(name!=="settings")settingsDirty=false;document.querySelectorAll(".manager-view").forEach(s=>s.hidden=s.id!=="view-"+name);document.querySelectorAll("[data-view]").forEach(b=>{b.classList.toggle("active",b.dataset.view===name);b.setAttribute("aria-current",b.dataset.view===name?"page":"false")});$("#view-title").textContent=VIEWS[name][0];$("#view-description").textContent=VIEWS[name][1];if(name==="overview")renderOverview();if(name==="bookings"){renderBookings();renderDetails()}if(name==="calendar")renderCalendar();if(name==="emails")renderEmails();if(name==="settings"&&!settingsDirty)renderSettings();enhanceSelects();if(!force)window.scrollTo({top:0,behavior:"instant"});return true}
 document.querySelector(".manager-nav").onclick=e=>{const b=e.target.closest("[data-view]");if(b)switchView(b.dataset.view)};
 $("#login-form").addEventListener("submit",async e=>{
  e.preventDefault();clearToast();const issue=formIssue(e.target);if(issue)return fail(issue);showError(adminError,"");const btn=e.target.querySelector('button[type="submit"]');btn.disabled=true;btn.textContent="Accesso…";
@@ -85,7 +85,7 @@ function renderOverview(){if(!settings)return;
  $("#metrics").innerHTML=[["Prossimi eventi",upcoming.length,"#66c7ff"],["Incassato",money(paid.reduce((a,b)=>a+actualPaid(b),0)),"#37dfac"],["Da incassare",money(cash.reduce((a,b)=>a+bookingDue(b),0)),"#ffc85e"],["In verifica",pending.length,"#a5b9ff"]].map(([label,val,color])=>'<div class="metric" style="--metric-accent:'+color+'"><div class="metric-top">'+esc(label)+'<span></span></div><strong>'+esc(val)+'</strong></div>').join("");
  $("#upcoming").innerHTML=upcoming.length?upcoming.slice(0,7).map(overviewItem).join(""):'<div class="empty empty-large"><div class="empty-symbol">▣</div><h3>Nessuna festa in programma</h3><span class="muted">Le prossime prenotazioni appariranno qui.</span></div>';
  const service=(label,state,positive)=>'<div class="service-line"><span>'+label+'</span><span class="pill '+(positive?"paid":"pending")+'">'+state+'</span></div>';
- $("#services").innerHTML=service("Prenotazioni",settings.accepting_bookings?"Aperte":"Sospese",settings.accepting_bookings)+service("Contanti",settings.cash_enabled?"Attivo":"Disattivato",settings.cash_enabled)+service("Pagamento online",settings.stripe_ready&&settings.stripe_enabled?"Attivo":settings.stripe_enabled?"Stripe da collegare":"Disattivato",settings.stripe_ready&&settings.stripe_enabled)+service("Indirizzo festa","Inserimento manuale",true);
+ $("#services").innerHTML=service("Prenotazioni",settings.accepting_bookings?"Aperte":"Sospese",settings.accepting_bookings)+service("Contanti",settings.cash_enabled?"Attivo":"Disattivato",settings.cash_enabled)+service("Pagamento online",settings.stripe_ready&&settings.stripe_enabled?"Attivo":settings.stripe_enabled?"Stripe da collegare":"Disattivato",settings.stripe_ready&&settings.stripe_enabled)+service("Indirizzo festa","Inserimento manuale",true)+'<div class="service-line"><span>E-mail automatiche</span><button type="button" class="button secondary small" data-email-view>Storico →</button></div>';
  $("#services").insertAdjacentHTML("beforeend",'<div class="service-help">'+(!settings.stripe_ready?'<p><strong>Stripe:</strong> pagamento online non ancora configurato; '+(settings.cash_enabled?'i contanti sono attivi.':'i contanti sono disattivati.')+'</p>':"")+'<button type="button" class="button secondary small" data-integration>Gestisci collegamenti →</button></div>');
  renderEventStats(active,upcoming,paid,cash);
  const total=active.length;$("#package-chart").innerHTML='<div class="chart-heading"><h3>Pacchetti prenotati</h3></div>'+PACKAGES.map(p=>{const count=active.filter(b=>b.package_id===p.id).length;return '<div class="package-chart-row"><div><span>'+esc(p.name)+'</span><strong>'+count+'</strong></div><div class="chart-track"><div style="width:'+(total?count/total*100:0)+'%;background:'+p.color+'"></div></div></div>'}).join("");
@@ -102,8 +102,10 @@ function fmtTimestamp(v){return v?new Intl.DateTimeFormat("it-IT",{dateStyle:"me
 function renderDetails(){const b=bookings.find(x=>x.id===selectedBooking),el=$("#booking-detail");if(!b){el.innerHTML='<div class="empty empty-large"><div class="empty-symbol">♫</div><h3>Dettagli della festa</h3><span class="muted">Seleziona una prenotazione dall’archivio.</span></div>';return}
  const cancelled=["cancelled","payment_failed"].includes(b.status);el.innerHTML='<div class="detail-header"><div><span class="eyebrow">'+esc(b.code)+'</span><h2>'+esc(b.first_name+" "+b.last_name)+'</h2><p class="muted">'+esc(packageName(b))+'</p></div>'+badge(b)+'</div><div class="event-banner"><span>'+esc(dateLabel(b.event_date))+'</span><strong>'+esc(timeLabel(b))+'</strong><small>'+esc(duration(b)+" · "+eventState(b))+'</small></div><h3>Evento</h3><div class="detail-grid">'+info("Tipologia",b.event_type)+info("Invitati",b.guests?String(b.guests):"Non indicati")+info("Locale",b.venue)+info("Indirizzo",b.address)+info("Prenotazione ricevuta",fmtTimestamp(b.created_at))+'</div><div class="card-actions"><button type="button" class="button secondary small" data-copy="'+esc(b.address)+'">Copia indirizzo</button></div><h3>Contatti</h3><div class="detail-grid">'+info("E-mail",b.email)+info("Telefono",b.phone)+'</div><div class="card-actions"><a class="button secondary small" href="mailto:'+encodeURIComponent(b.email)+'">Scrivi e-mail</a><a class="button secondary small" href="tel:'+esc(b.phone.replace(/[^+\d]/g,""))+'">Chiama cliente</a><button class="button secondary small" data-copy="'+esc(b.email+" · "+b.phone)+'" type="button">Copia contatti</button></div><h3>Pagamenti</h3><div class="summary-card">'+info("Pacchetto",money(b.base_cents))+(b.travel_cents>0?info("Supplemento storico",money(b.travel_cents)):"")+info("Metodo",b.payment==="cash"?"Contanti alla festa":"Stripe online")+info("Prezzo originale",money(b.total_cents))+(b.discount_cents?info("Sconto applicato","− "+money(b.discount_cents)):"")+info("Incassato il",fmtTimestamp(b.paid_at))+info("Da incassare",money(bookingDue(b)))+'<div class="total">Incassato <strong>'+esc(money(actualPaid(b)))+'</strong></div></div>'+(b.payment==="cash"&&b.status==="confirmed"&&b.payment_state==="due"?'<div class="card-actions"><button class="button primary small" data-op="paid">Segna incassato</button><button class="button danger small" data-op="cancel">Annulla prenotazione</button></div>':"")+'<h3>Richieste del cliente</h3><div class="detail-note"><span>Preferenze musicali</span><p>'+esc(b.songs||"Nessuna preferenza")+'</p></div><div class="detail-note"><span>Note aggiuntive</span><p>'+esc(b.notes||"Nessuna nota")+'</p></div><h3>Organizzazione interna</h3><form id="internal-form" novalidate><label>Stato evento<select name="event_state"><option value="new" '+(b.event_state==="new"?"selected":"")+'>Da organizzare</option><option value="ready" '+(b.event_state==="ready"?"selected":"")+'>Organizzato</option><option value="completed" '+(b.event_state==="completed"?"selected":"")+'>Completato</option></select></label><label>Note private<textarea name="admin_note" maxlength="2000" placeholder="Attrezzatura, contatti del locale, accordi…">'+esc(b.admin_note||"")+'</textarea></label><button type="submit" class="button secondary small">Salva organizzazione</button></form>';
  if(b.status==="confirmed"&&["paid","due"].includes(b.payment_state)){
-  el.querySelector(".detail-header").insertAdjacentHTML("afterend",'<div class="detail-tools"><button type="button" class="button primary small" data-edit-booking>Modifica prenotazione</button><button type="button" class="button secondary small" data-single-pdf>↓ Conferma PDF</button></div>');
+  el.querySelector(".detail-header").insertAdjacentHTML("afterend",'<div class="detail-tools"><button type="button" class="button primary small" data-edit-booking>Modifica prenotazione</button><button type="button" class="button secondary small" data-single-pdf>↓ Conferma PDF</button><button type="button" class="button secondary small" data-email-resend>✉ Reinvia conferma</button></div>');
  }
+ el.insertAdjacentHTML("beforeend",'<section class="booking-mail-log"><div class="mail-section-heading"><h3>E-mail della prenotazione</h3><button type="button" class="button secondary small" data-email-booking-refresh>↻ Aggiorna</button></div><div id="booking-email-history" aria-live="polite"></div></section>');
+ loadBookingEmails(b.id);
 }
 async function openBooking(id){const generation=sessionGeneration;if(view==="settings"&&settingsDirty&&!await askConfirm({title:"Modifiche non salvate",message:"Aprendo la prenotazione, perderai le modifiche non salvate.",label:"Apri prenotazione",cancelLabel:"Resta qui",tone:"danger"}))return;if(generation!==sessionGeneration)return;settingsDirty=false;selectedBooking=id;$("#search").value="";$("#filter").value="all";$("#period").value="all";switchView("bookings",true);if(innerWidth<900)$("#booking-detail").scrollIntoView({behavior:"smooth",block:"start"})}
 $("#manager").addEventListener("click",async e=>{const b=e.target.closest("[data-open]");if(b)openBooking(b.dataset.open);if(e.target.closest("[data-integration]")&&await switchView("settings")){$("#integrations")?.scrollIntoView({block:"start",behavior:"smooth"})}});
@@ -234,3 +236,62 @@ function renderEventStats(active,upcoming,paid,cash){
 }
 openSession();
 
+
+// V12: Resend history, scheduled event notifications and manual re-send.
+const MAIL_NAMES={confirmation:"Conferma prenotazione",payment:"Pagamento approvato",modified:"Modifica prenotazione",cancelled:"Annullamento",reminder7:"Promemoria 7 giorni",reminder48:"Promemoria DJ · 48 ore",reminder24:"Promemoria 24 ore",resend:"Conferma reinviata",test:"Verifica collegamento"};
+const MAIL_STATES={queued:["In coda","pending"],sending:["Invio in corso","pending"],sent:["Inviata a Resend","paid"],failed:["Errore","cancelled"],skipped:["Non inviata","cancelled"]};
+async function mailApi(action,payload={}){
+ const generation=sessionGeneration;
+ const {data,error}=await authClient.auth.getSession();
+ if(error||!data.session||generation!==sessionGeneration)throw new Error("Sessione terminata.");
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ try{
+ const r=await fetch(CONFIG.url+"/functions/v1/dj-email",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json","apikey":CONFIG.key,Authorization:"Bearer "+data.session.access_token},body:JSON.stringify({action,...payload})});
+ const result=await r.json().catch(()=>({}));
+ if(generation!==sessionGeneration)throw new Error("Sessione terminata.");
+ if(!r.ok||result.error)throw new Error(result.error||"Servizio e-mail non disponibile.");
+ return result;
+ }finally{clearTimeout(timer)}
+}
+function emailRows(rows,global=false){
+ if(!rows.length)return '<div class="mail-empty"><strong>Nessun invio registrato</strong><small>Le nuove notifiche appariranno qui.</small></div>';
+ return '<div class="mail-list">'+rows.map(j=>{
+   const b=bookings.find(x=>x.id===j.booking_id),[label,cls]=MAIL_STATES[j.status]||["In attesa","pending"];
+   const target=j.audience==="admin"?"Tu":"Cliente",when=j.sent_at||j.created_at;
+   return '<div class="mail-row"><div class="mail-row-icon">✉</div><div class="mail-row-copy"><strong>'+esc(MAIL_NAMES[j.kind]||j.kind)+'</strong><span>'+esc(target+(global&&b?" · "+b.code+" · "+b.first_name+" "+b.last_name:""))+'</span><small>'+esc(fmtTimestamp(when))+(j.last_error?" · "+esc(j.last_error):"")+'</small></div><span class="pill '+cls+'">'+esc(label)+'</span>'+(global&&b?'<button type="button" class="button secondary small mail-open" data-open="'+esc(b.id)+'">Apri →</button>':"")+'</div>';
+ }).join("")+'</div>';
+}
+let mailLoad=0,bookingMailLoad=0;
+async function renderEmails(){
+ const el=$("#email-console"),load=++mailLoad,generation=sessionGeneration;
+ if(!el||!accessToken)return;
+ el.innerHTML='<div class="mail-section-heading"><div><h2>Storico delle e-mail</h2><p class="muted">Ultimi 100 invii e notifiche pianificate.</p></div><button type="button" class="button secondary small" data-email-refresh>↻ Aggiorna</button></div><p class="muted">Caricamento…</p>';
+ try{
+   const data=await mailApi("history");
+   if(load!==mailLoad||generation!==sessionGeneration||view!=="emails")return;
+   const rows=data.rows||[],sent=rows.filter(x=>x.status==="sent").length,pending=rows.filter(x=>x.status==="queued"||x.status==="sending").length,failed=rows.filter(x=>x.status==="failed").length;
+   el.innerHTML='<div class="mail-section-heading"><div><h2>Storico delle e-mail</h2><p class="muted">Ultimi 100 invii e notifiche pianificate.</p></div><button type="button" class="button secondary small" data-email-refresh>↻ Aggiorna</button></div><div class="mail-status"><div><strong>Resend</strong><p>'+ (data.configured?"Collegamento configurato · invio automatico":"Configurazione incompleta")+'</p></div><span class="pill '+(data.configured?"paid":"pending")+'">'+(data.configured?"Configurato":"Da verificare")+'</span></div><div class="mail-stats"><div><small>Inviate</small><strong>'+sent+'</strong></div><div><small>In attesa</small><strong>'+pending+'</strong></div><div><small>Errori</small><strong>'+failed+'</strong></div></div><div class="mail-schedule"><h3>Promemoria programmati</h3><div><span>7 giorni prima</span><strong>Cliente</strong></div><div><span>48 ore prima</span><strong>Tu</strong></div><div><span>24 ore prima</span><strong>Cliente</strong></div></div><div class="mail-section-heading"><h3>Attività</h3><small class="muted">Invio accettato da Resend, non conferma di consegna.</small></div>'+emailRows(rows,true);
+ }catch(e){if(load===mailLoad&&generation===sessionGeneration&&view==="emails")el.innerHTML='<div class="mail-section-heading"><h2>Storico delle e-mail</h2><button type="button" class="button secondary small" data-email-refresh>Riprova</button></div><div class="notice error">'+esc(e.message)+'</div>'}
+}
+async function loadBookingEmails(id){
+ const load=++bookingMailLoad,generation=sessionGeneration,el=$("#booking-email-history");
+ if(!el)return;
+ el.innerHTML='<p class="muted">Caricamento…</p>';
+ try{
+   const data=await mailApi("history",{booking_id:id});
+   if(load!==bookingMailLoad||generation!==sessionGeneration||selectedBooking!==id||el!==$("#booking-email-history"))return;
+   el.innerHTML=emailRows(data.rows||[]);
+ }catch(e){if(load===bookingMailLoad&&generation===sessionGeneration&&el===$("#booking-email-history"))el.innerHTML='<p class="muted">'+esc(e.message)+'</p>'}
+}
+$("#manager").addEventListener("click",async e=>{
+ if(e.target.closest("[data-email-view]")){await switchView("emails");return;}
+ if(e.target.closest("[data-email-refresh]")){renderEmails();return;}
+ if(e.target.closest("[data-email-booking-refresh]")){if(selectedBooking)loadBookingEmails(selectedBooking);return;}
+ const button=e.target.closest("[data-email-resend]");
+ if(!button||working)return;
+ const b=bookings.find(x=>x.id===selectedBooking),generation=sessionGeneration;
+ if(!b)return;
+ if(!await askConfirm({title:"Reinviare la conferma?",message:"Il cliente riceverà una nuova e-mail con i dati aggiornati della festa.",detail:b.email,label:"Reinvia e-mail",cancelLabel:"Annulla"})||generation!==sessionGeneration)return;
+ working=true;button.disabled=true;
+ try{await mailApi("resend",{booking_id:b.id});success("Conferma in coda. Verrà inviata automaticamente.");if(selectedBooking===b.id)loadBookingEmails(b.id)}catch(err){fail(err)}finally{working=false;button.disabled=false}
+});

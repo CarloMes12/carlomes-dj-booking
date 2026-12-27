@@ -51,7 +51,7 @@ async function book(req:Request,p:any){
  const token=uid(p.token),id=uid(p.id);
  const stored=await existing(token);if(stored)return existingResponse(stored);
  await throttle(req,"book",12,3600);
- if(p.privacy!==true)err("Conferma i dati prima di continuare.");
+ if(p.privacy!==true||p.accept_terms!==true)err("Conferma i dati e le condizioni di annullamento. Se non compaiono, aggiorna la pagina.");
  const eventDate=date(p.date),start=time(p.start),end=time(p.end);validateDate(eventDate,start,end);
  const first=text(p.first,70),last=text(p.last,70),email=text(p.email,254),phone=text(p.phone,32),type=text(p.type,100),freeAddress=text(p.address,220);
  if(freeAddress.length<3)err("Inserisci l’indirizzo della festa.");
@@ -97,7 +97,7 @@ async function book(req:Request,p:any){
  }
  let b:any;
  try{
-  const result=await rpc("dj_reserve",{p:{id,token,date:eventDate,start,end,first,last,email,phone,type,guests,venue,address:freeAddress,province:"Non indicata",in_bergamo:false,place_id:"manual:free",songs,notes,package_id:p.package_id,payment:p.payment,price_revision:c.revision,expected_total_cents:total,stripe_mode:mode,stripe_session_id:session?.id||null}});
+  const result=await rpc("dj_reserve",{p:{id,token,date:eventDate,start,end,first,last,email,phone,type,guests,venue,address:freeAddress,province:"Non indicata",in_bergamo:false,place_id:"manual:free",songs,notes,package_id:p.package_id,payment:p.payment,accept_terms:true,price_revision:c.revision,expected_total_cents:total,stripe_mode:mode,stripe_session_id:session?.id||null}});
   b=Array.isArray(result)?result[0]:result;
  }catch(e){
   // If the database explicitly rejects this date, this checkout was never shared.
@@ -159,6 +159,40 @@ async function adminSave(p:any){
  const result=await rpc("dj_admin_save_booking",{p:{id,create:p.create,date:d,start,end,first,last,email,phone,address,type,guests,venue:text(p.venue||"",120,false),songs:text(p.songs||"",1000,false),notes:text(p.notes||"",1000,false),package_id:p.package_id,base_cents:price}});
  const b=Array.isArray(result)?result[0]:result;return {id:b.id,code:b.code};
 }
+// Customer access is read-only and uses a separate random capability, not a checkout token.
+async function portal(req:Request,p:any){
+ await throttle(req,"customer_portal",60,3600);
+ const token=uid(p.token);
+ const rows=await db("dj_bookings?select=code,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,package_id,base_cents,travel_cents,total_cents,discount_cents,paid_cents,payment,payment_state,status,accepted_terms,terms_accepted_at,refunded_cents,refund_pending_cents,refund_checked_at&portal_token="+eq(token)+"&status=in.(confirmed,cancelled)&limit=1");
+ const b=rows[0];if(!b)err("Link non valido o non più disponibile.",404);
+ const c=await config();
+ return {booking:b,whatsapp:c.whatsapp||""};
+}
+async function refundHistory(id:string){
+ return await db("dj_booking_refunds?select=id,source,amount_cents,status,occurred_at,note&booking_id="+eq(id)+"&order=occurred_at.desc&limit=500");
+}
+async function syncRefunds(id:string){
+ const rows=await db("dj_bookings?select=id,stripe_session_id,payment,payment_state,paid_cents&payment=eq.stripe&id="+eq(id)+"&limit=1");
+ const b=rows[0];if(!b||b.payment_state!=="paid"||!b.stripe_session_id)err("Non c’è un pagamento Stripe registrato.",409);
+ if(b.paid_cents===0)return {rows:[],refunded_cents:0};
+ const {stripe}=stripeClient();const session=await stripe.checkout.sessions.retrieve(b.stripe_session_id);
+ if(!validSession(session,id)||session.status!=="complete"||session.amount_total!==b.paid_cents||session.payment_status!=="paid")err("Il pagamento non coincide con la prenotazione. Controlla Stripe.",409);
+ const pi=typeof session.payment_intent==="string"?session.payment_intent:session.payment_intent?.id;
+ if(!pi)err("Pagamento non disponibile.",409);
+ const items=[];
+ for await (const r of stripe.refunds.list({payment_intent:pi,limit:100})){
+  if(r.currency!=="eur"||!Number.isInteger(r.amount)||!["succeeded","pending","requires_action","failed","canceled"].includes(r.status||"")||items.length>=500)err("Verifica i rimborsi direttamente su Stripe.",409);
+  items.push({id:r.id,amount_cents:r.amount,status:r.status,occurred_at:new Date(r.created*1000).toISOString()});
+ }
+ await rpc("dj_refund_record",{p_id:id,p_source:"stripe",p_items:items});
+ return {rows:await refundHistory(id)};
+}
+async function recordCashRefund(p:any){
+ const id=uid(p.id),ref=uid(p.ref),amount=Number(p.amount_cents);
+ if(!Number.isSafeInteger(amount)||amount<1||amount>1000000)err("Importo non valido.");
+ await rpc("dj_refund_record",{p_id:id,p_source:"cash",p_items:[{id:"cash-"+ref,amount_cents:amount,status:"succeeded",occurred_at:new Date().toISOString(),note:text(p.note||"",300,false)}]});
+ return {rows:await refundHistory(id)};
+}
 async function allRows(path:string){const rows:any[]=[];for(let i=0;i<100;i++){const a=await db(path+"&limit=500&offset="+(i*500));rows.push(...a);if(a.length<500)return rows}return rows}
 Deno.serve(async(req)=>{
  if(req.method==="OPTIONS")return json({});
@@ -173,18 +207,22 @@ Deno.serve(async(req)=>{
    case "availability":{await throttle(req,"availability",150,3600);const from=date(p.from),to=date(p.to);if(to<from||to>shift(from,100))err("Periodo non valido.");await reconcileStale(from,to);const rows=await db("dj_days?select=day&day=gte."+from+"&day=lt."+to);return json({dates:rows.map((d:any)=>d.day)});}
    case "book":return json(await book(req,p));
    case "status":return json(await checkoutStatus(req,p,false));
+   case "portal":return json(await portal(req,p));
    case "cancel_checkout":return json(await checkoutStatus(req,p,true));
    default:{
     if(!p.action.startsWith("admin_"))err("Operazione non valida.",404);
     if(!await adminUser(req))err("Accesso riservato. Controlla che il tuo utente sia autorizzato nel database.",403);
     if(p.action==="admin_save_booking")return json(await adminSave(p));
+    if(p.action==="admin_refund_history")return json({rows:await refundHistory(uid(p.id))});
+    if(p.action==="admin_refund_sync"){await throttle(req,"refund_sync",60,3600);return json(await syncRefunds(uid(p.id)));}
+    if(p.action==="admin_refund_cash")return json(await recordCashRefund(p));
     if(p.action==="admin_list"){
      await reconcileStale();
      // Token and payment session are deliberately excluded from dashboard responses.
-     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,discount_cents,paid_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision,source";
+     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,discount_cents,paid_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision,source,accepted_terms,terms_accepted_at,refunded_cents,refund_pending_cents,refund_checked_at";
      const [bookings,days,settings]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc"),config()]);return json({bookings,days,settings});
     }
-    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");if(p.settings.whatsapp!==undefined&&(typeof p.settings.whatsapp!=="string"||!/^([1-9]\d{7,14})?$/.test(p.settings.whatsapp)))err("Numero WhatsApp non valido. Usa il prefisso internazionale.");await rpc("dj_update_config",{p:{...p.settings,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}
+    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.cancellation_terms!==undefined&&text(p.settings.cancellation_terms,2500).length<20)err("Inserisci condizioni di annullamento complete.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");if(p.settings.whatsapp!==undefined&&(typeof p.settings.whatsapp!=="string"||!/^([1-9]\d{7,14})?$/.test(p.settings.whatsapp)))err("Numero WhatsApp non valido. Usa il prefisso internazionale.");await rpc("dj_update_config",{p:{...p.settings,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}
     if(p.action==="admin_details"){await rpc("dj_admin_details",{p_id:uid(p.id),p_state:text(p.event_state,20),p_note:text(p.admin_note||"",2000,false)});return json({ok:true});}
     if(p.action==="admin_bulk_days"){
      if(!["block","unblock"].includes(p.mode)||!Array.isArray(p.dates)||p.dates.length<1||p.dates.length>730)err("Seleziona da 1 a 730 giornate.");
@@ -204,10 +242,13 @@ Deno.serve(async(req)=>{
    if(e.message.includes("PAID_LOCKED"))return json({error:"Il prezzo e il pacchetto di un pagamento già registrato non possono essere modificati."},409);
    if(e.message.includes("CONFIG_CHANGED"))return json({error:"Le impostazioni sono cambiate. Aggiorna la dashboard e riprova."},409);
    if(e.message.includes("INVALID_SETTINGS")||e.detail?.code==="23514")return json({error:"Controlla i prezzi e lascia almeno un pacchetto e un metodo di pagamento attivi."},400);
+   if(e.message.includes("INVALID_REFUND"))return json({error:"Importo non disponibile o rimborso già registrato. Controlla l’incasso."},409);
+   if(e.message.includes("TERMS_REQUIRED"))return json({error:"Aggiorna la pagina e accetta le condizioni di annullamento."},409);
    if(e.message.includes("INVALID_DATE")||e.message.includes("INVALID_STATE"))return json({error:"Operazione non disponibile. Aggiorna i dati e riprova."},409);
   }
   console.error("DJ booking request failed", e instanceof DBError?e.status:e instanceof Error?e.name:"unknown");
   return json({error:"Servizio momentaneamente non disponibile. Riprova più tardi."},503);
  }
 });
+
 

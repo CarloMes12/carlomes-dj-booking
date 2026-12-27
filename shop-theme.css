@@ -389,3 +389,18 @@ input[type=checkbox]{accent-color:var(--ink);}
 .mail-empty{display:grid;gap:7px;place-items:center;text-align:center;color:#625b72;padding:30px 12px;border:1px dashed #d3cbdf;border-radius:14px}
 .booking-mail-log{margin-top:24px;border-top:1px solid #e1dce9;padding-top:20px}
 @media(max-width:600px){.mail-row{flex-wrap:wrap;gap:8px}.mail-row-icon{flex-basis:30px;height:30px}.mail-row .pill{max-width:95px;font-size:11px}.mail-open{margin-left:auto}.mail-stats>div{padding:12px 9px}.mail-status{padding:14px}.mail-section-heading{gap:7px}}
+
+/* V14: customer account, terms and refund panels */
+.cancellation-terms{margin-top:20px; padding:22px; background:#e9e4ff; border:1px solid #c5b9ef; color:#202832}
+.cancellation-terms .terms-copy{white-space:pre-line; line-height:1.6; margin:10px 0 16px; font-size:.94rem; color:#303040}
+.cancellation-terms .checkline{margin:0}
+.portal-shell{max-width:1100px;margin:0 auto}
+.portal-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:24px}
+.portal-heading h2{margin:10px 0;font-size:clamp(1.7rem,4vw,2.4rem)}
+.portal-heading .reference{display:inline-block;font-size:0.9rem}
+.portal-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.portal-private{font-size:.85rem;margin-top:20px}
+.refund-section{margin:16px 0 24px}
+.refund-section .detail-field{padding:10px 0}
+.refund-section .mail-list{margin-top:14px}
+@media(max-width:600px){.portal-heading{align-items:flex-start;flex-direction:column}.portal-actions>*{width:100%}.cancellation-terms{padding:16px}}

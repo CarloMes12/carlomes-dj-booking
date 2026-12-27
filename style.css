@@ -162,3 +162,48 @@ html,body,*{scrollbar-width:none!important;-ms-overflow-style:none!important}
 .client-v2 #time-conflict{line-height:1.5}
 .client-v2 .day.day-continuation{background:#1d4849;color:#b9ffef;border:2px solid #62c6b6;box-shadow:inset 0 0 0 1px #65d9c31a;opacity:1}
 @media(max-width:600px){.client-v2 .clock-trigger{min-height:54px}.client-v2 .clock-value{font-size:23px}.client-v2 .clock-wheels{--clock-row:40px}.client-v2 .clock-picker{padding:14px}.client-v2 .clock-picker-actions .button{min-height:44px}}
+
+/* V10: reservation tools, reports and confirmation shortcuts */
+.manager-head-actions,.detail-tools,.confirmation-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.manager-head-actions{justify-content:flex-end}
+.detail-tools{margin:0 0 18px}
+.archive-export{margin-top:12px}
+.confirmation-actions{justify-content:center;margin:24px auto 0;max-width:660px}
+.confirmation-actions .button{flex:1 1 190px}
+.shop-return{margin:16px auto 0!important;display:inline-flex!important;background:transparent!important;color:var(--muted,#a9bdc6)!important;box-shadow:none!important;border:1px solid transparent!important;min-height:44px}
+.shop-return:hover{color:#7aeadc!important}
+.week-panel,.stats-panel{margin:0 0 20px}
+.stats-panel{margin:20px 0}
+.week-heading,.stats-heading,.stats-foot{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.week-heading h2,.stats-heading h2{margin-bottom:5px}
+.week-count{display:grid;place-items:center;min-width:50px;height:50px;border-radius:16px;background:rgba(78,224,202,.13);color:#72ebd9;font-size:26px;font-weight:800;border:1px solid rgba(78,224,202,.28)}
+.week-empty{margin:16px 0 0}
+.week-events{margin-top:14px}
+.stats-total{text-align:right;white-space:nowrap;display:grid;gap:6px}
+.stats-total small{color:#9ab2bc}
+.stats-total strong{font-size:clamp(22px,3vw,34px);color:#71e6d5}
+.monthly-bars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(5px,2vw,24px);margin:24px 0 20px}
+.month-bar{display:grid;text-align:center;gap:8px;align-items:end;min-width:0}
+.month-bar strong{font-size:clamp(10px,1.4vw,14px);overflow-wrap:anywhere}
+.month-bar span{font-size:clamp(10px,1.4vw,14px);color:#a7bac3}
+.month-track{height:128px;border-radius:10px;background:rgba(100,155,174,.10);overflow:hidden;display:flex;align-items:flex-end}
+.month-track div{width:100%;border-radius:8px 8px 0 0;background:linear-gradient(180deg,#7cefdc,#189d9e);min-height:2px}
+.stats-foot{padding-top:16px;border-top:1px solid rgba(120,169,186,.18)}
+.stats-foot strong{color:#ffc86e}
+.booking-editor.cm-dialog{width:min(720px,calc(100% - 24px));max-width:720px;max-height:calc(100dvh - 26px);padding:0;overflow:auto;scrollbar-width:none!important}
+.booking-editor::-webkit-scrollbar{display:none!important}
+.editor-inner{padding:clamp(17px,3vw,32px)}
+.editor-heading{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:20px}
+.editor-heading .cm-dialog-close{position:static;flex:0 0 auto}
+.editor-heading h2{font-size:clamp(24px,4vw,32px);margin:5px 0}
+#booking-editor-form{display:grid;gap:14px}
+#booking-editor-form h3{margin:10px 0 0;font-size:16px;color:#8ce9dc}
+.editor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0}
+.editor-grid>*{min-width:0}
+.editor-grid input,.editor-grid select{width:100%;min-width:0;box-sizing:border-box}
+.editor-grid input[type=time],.editor-grid input[type=date]{text-align:center;min-width:0}
+.editor-actions{position:sticky;bottom:-1px;display:grid;grid-template-columns:1fr 1.5fr;gap:12px;background:#10252d;padding:15px 0 3px;border-top:1px solid #28434a}
+.editor-overnight{margin:0!important}
+@media(max-width:600px){.manager-head-actions{width:100%;justify-content:stretch}.manager-head-actions>*{flex:1}.editor-grid{grid-template-columns:1fr}.editor-actions{grid-template-columns:1fr 1.4fr}.week-heading,.stats-heading{align-items:flex-start}.week-heading p{font-size:12px}.monthly-bars{gap:7px}.month-track{height:95px}}
+.editor-grid input[name=start],.editor-grid input[name=end]{text-align:center;font-variant-numeric:tabular-nums}
+.select-trigger:disabled{opacity:.55;cursor:not-allowed}

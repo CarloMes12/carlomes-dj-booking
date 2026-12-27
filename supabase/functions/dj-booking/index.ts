@@ -41,7 +41,7 @@ function stripeClient(){
  if(!stripeReady())err("Pagamento online non ancora configurato. Puoi scegliere i contanti.",503);
  return {stripe:new Stripe(key,{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient(),timeout:10000,maxNetworkRetries:1}),mode};
 }
-function publicBooking(b:any){return {id:b.id,code:b.code,date:b.event_date,start_time:b.start_time,end_time:b.end_time,end_next_day:b.end_next_day,total_cents:b.total_cents,discount_cents:b.discount_cents??0,paid_cents:b.paid_cents??null,status:b.status,payment:b.payment,payment_state:b.payment_state}}
+function publicBooking(b:any){return {id:b.id,code:b.code,date:b.event_date,start_time:b.start_time,end_time:b.end_time,end_next_day:b.end_next_day,total_cents:b.total_cents,discount_cents:b.discount_cents??0,paid_cents:b.paid_cents??null,status:b.status,payment:b.payment,payment_state:b.payment_state,...(b.status==="confirmed"?{first_name:b.first_name,last_name:b.last_name,email:b.email,phone:b.phone,event_type:b.event_type,venue:b.venue,address:b.address,package_id:b.package_id,base_cents:b.base_cents,travel_cents:b.travel_cents}: {})}}
 async function existing(token:string){const rows=await db("dj_bookings?select=*&token="+eq(token)+"&limit=1");return rows[0]||null}
 async function existingResponse(b:any){
  if(b.payment==="stripe"&&b.status==="awaiting_payment"&&b.stripe_session_id){const {stripe}=stripeClient();const s=await stripe.checkout.sessions.retrieve(b.stripe_session_id);if(validSession(s,b.id)&&s.status==="open"&&s.url)return {...publicBooking(b),checkout_url:s.url};}
@@ -133,6 +133,32 @@ async function checkoutStatus(req:Request,p:any,cancel:boolean){
  }
  return {...publicBooking(b),checkout_status:s.status};
 }
+// A missed webhook must never cause us to release a paid reservation. Only Stripe's
+// authenticated session state may resolve a stale hold; errors leave the hold intact.
+async function reconcileStale(from?:string,to?:string){
+ if(!stripeReady())return;
+ try{
+  const cutoff=new Date(Date.now()-40*60*1000).toISOString();
+  let query="dj_bookings?select=id,stripe_session_id&payment=eq.stripe&status=eq.awaiting_payment&created_at=lt."+encodeURIComponent(cutoff)+"&stripe_session_id=not.is.null&order=created_at.asc&limit=5";
+  if(from&&to){query+="&id=in.("+((await db("dj_days?select=booking_id&kind=eq.booking&day=gte."+from+"&day=lt."+to)).map((r:any)=>r.booking_id).filter(Boolean).join(",")||"00000000-0000-0000-0000-000000000000")+")"}
+  const rows=await db(query);if(!rows.length)return;
+  const stripe=new Stripe((Deno.env.get("STRIPE_SECRET_KEY")||"").trim(),{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient(),timeout:4000,maxNetworkRetries:0});
+  await Promise.allSettled(rows.map(async(b:any)=>{
+   const s=await stripe.checkout.sessions.retrieve(b.stripe_session_id);
+   if(validSession(s,b.id)&&(s.status==="expired"||s.status==="complete"))await reconcile(s,b.id,"recovery:"+s.id+":"+s.status+":"+s.payment_status,"return");
+  }));
+ }catch{/* Webhook remains the primary path. Never release without verification. */}
+}
+async function adminSave(p:any){
+ const id=uid(p.id),d=date(p.date),start=time(p.start),end=time(p.end);
+ if(start===end||typeof p.create!=="boolean")err("Controlla data e orari.");
+ const first=text(p.first,70),last=text(p.last,70),email=text(p.email,254),phone=text(p.phone,32),address=text(p.address,220),type=text(p.type,100);
+ if(address.length<3||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!/^[+\d][\d\s().-]{5,31}$/.test(phone))err("Controlla indirizzo, email e telefono.");
+ const guests=p.guests==null?null:Number(p.guests),price=Number(p.base_cents);
+ if(guests!==null&&(!Number.isInteger(guests)||guests<1||guests>10000)||!Number.isInteger(price)||price<100||price>1000000||!Object.hasOwn(PACKAGE_NAMES,p.package_id))err("Controlla pacchetto, prezzo e invitati.");
+ const result=await rpc("dj_admin_save_booking",{p:{id,create:p.create,date:d,start,end,first,last,email,phone,address,type,guests,venue:text(p.venue||"",120,false),songs:text(p.songs||"",1000,false),notes:text(p.notes||"",1000,false),package_id:p.package_id,base_cents:price}});
+ const b=Array.isArray(result)?result[0]:result;return {id:b.id,code:b.code};
+}
 async function allRows(path:string){const rows:any[]=[];for(let i=0;i<100;i++){const a=await db(path+"&limit=500&offset="+(i*500));rows.push(...a);if(a.length<500)return rows}return rows}
 Deno.serve(async(req)=>{
  if(req.method==="OPTIONS")return json({});
@@ -144,19 +170,21 @@ Deno.serve(async(req)=>{
   if(!p||typeof p.action!=="string")err("Richiesta non valida.");
   switch(p.action){
    case "config": {await throttle(req,"config",240,3600);return json(await config());}
-   case "availability":{await throttle(req,"availability",150,3600);const from=date(p.from),to=date(p.to);if(to<from||to>shift(from,100))err("Periodo non valido.");const rows=await db("dj_days?select=day&day=gte."+from+"&day=lt."+to);return json({dates:rows.map((d:any)=>d.day)});}
+   case "availability":{await throttle(req,"availability",150,3600);const from=date(p.from),to=date(p.to);if(to<from||to>shift(from,100))err("Periodo non valido.");await reconcileStale(from,to);const rows=await db("dj_days?select=day&day=gte."+from+"&day=lt."+to);return json({dates:rows.map((d:any)=>d.day)});}
    case "book":return json(await book(req,p));
    case "status":return json(await checkoutStatus(req,p,false));
    case "cancel_checkout":return json(await checkoutStatus(req,p,true));
    default:{
     if(!p.action.startsWith("admin_"))err("Operazione non valida.",404);
     if(!await adminUser(req))err("Accesso riservato. Controlla che il tuo utente sia autorizzato nel database.",403);
+    if(p.action==="admin_save_booking")return json(await adminSave(p));
     if(p.action==="admin_list"){
+     await reconcileStale();
      // Token and payment session are deliberately excluded from dashboard responses.
-     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,discount_cents,paid_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
+     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,discount_cents,paid_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision,source";
      const [bookings,days,settings]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc"),config()]);return json({bookings,days,settings});
     }
-    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");await rpc("dj_update_config",{p:{...p.settings,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}
+    if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");if(p.settings.whatsapp!==undefined&&(typeof p.settings.whatsapp!=="string"||!/^([1-9]\d{7,14})?$/.test(p.settings.whatsapp)))err("Numero WhatsApp non valido. Usa il prefisso internazionale.");await rpc("dj_update_config",{p:{...p.settings,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}
     if(p.action==="admin_details"){await rpc("dj_admin_details",{p_id:uid(p.id),p_state:text(p.event_state,20),p_note:text(p.admin_note||"",2000,false)});return json({ok:true});}
     if(p.action==="admin_bulk_days"){
      if(!["block","unblock"].includes(p.mode)||!Array.isArray(p.dates)||p.dates.length<1||p.dates.length>730)err("Seleziona da 1 a 730 giornate.");
@@ -173,6 +201,7 @@ Deno.serve(async(req)=>{
   if(e instanceof AppError)return json({error:e.message},e.status);
   if(e instanceof DBError){
    if(e.message.includes("DATE_UNAVAILABLE")||e.detail?.code==="23505")return json({error:"Giornata già occupata."},409);
+   if(e.message.includes("PAID_LOCKED"))return json({error:"Il prezzo e il pacchetto di un pagamento già registrato non possono essere modificati."},409);
    if(e.message.includes("CONFIG_CHANGED"))return json({error:"Le impostazioni sono cambiate. Aggiorna la dashboard e riprova."},409);
    if(e.message.includes("INVALID_SETTINGS")||e.detail?.code==="23514")return json({error:"Controlla i prezzi e lascia almeno un pacchetto e un metodo di pagamento attivi."},400);
    if(e.message.includes("INVALID_DATE")||e.message.includes("INVALID_STATE"))return json({error:"Operazione non disponibile. Aggiorna i dati e riprova."},409);

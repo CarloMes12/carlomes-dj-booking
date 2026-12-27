@@ -28,8 +28,11 @@ function calendar(month,selected,states,{admin=false,multi=null}={}){
  return html+"</div>";
 }
 async function api(action,payload={},token=""){
- let response;try{response=await fetch(CONFIG.url+"/functions/v1/dj-booking",{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.key,...(token?{"Authorization":"Bearer "+token}:{})},body:JSON.stringify({action,...payload})})}catch{throw new Error("Connessione non disponibile. Riprova tra poco.")}
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+ try{
+ const response=await fetch(CONFIG.url+"/functions/v1/dj-booking",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json","apikey":CONFIG.key,...(token?{"Authorization":"Bearer "+token}:{})},body:JSON.stringify({action,...payload})});
  const body=await response.json().catch(()=>({}));if(!response.ok||body.error){const e=new Error(body.error||body.message||"Servizio non ancora disponibile ("+response.status+").");e.status=response.status;throw e;}return body;
+ }catch(e){if(e.name==="AbortError")throw new Error("La richiesta ha impiegato troppo tempo. Riprova.");if(e instanceof TypeError)throw new Error("Connessione non disponibile. Riprova tra poco.");throw e}finally{clearTimeout(timer)}
 }
 function showError(el,message){el.textContent=message||"";el.hidden=!message}
 

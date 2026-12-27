@@ -1,5 +1,6 @@
 import Stripe from "npm:stripe@23.4.0";
 import { db, rpc, eq, adminUser, DBError, serverKey } from "../_shared/db.ts";
+import { validSession, reconcile } from "../_shared/stripe-booking.ts";
 const SITE = "https://carlomes12.github.io/carlomes-dj-booking/";
 const ORIGIN = new URL(SITE).origin;
 const CUSTOMER_NOTICE="Contattami per informazioni su tutti gli eventi.";
@@ -38,12 +39,12 @@ function stripeClient(){
  const key=(Deno.env.get("STRIPE_SECRET_KEY")||"").trim();
  const mode="live";
  if(!stripeReady())err("Pagamento online non ancora configurato. Puoi scegliere i contanti.",503);
- return {stripe:new Stripe(key,{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient()}),mode};
+ return {stripe:new Stripe(key,{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient(),timeout:10000,maxNetworkRetries:1}),mode};
 }
-function publicBooking(b:any){return {id:b.id,code:b.code,date:b.event_date,total_cents:b.total_cents,status:b.status,payment:b.payment,payment_state:b.payment_state}}
+function publicBooking(b:any){return {id:b.id,code:b.code,date:b.event_date,total_cents:b.total_cents,discount_cents:b.discount_cents??0,paid_cents:b.paid_cents??null,status:b.status,payment:b.payment,payment_state:b.payment_state}}
 async function existing(token:string){const rows=await db("dj_bookings?select=*&token="+eq(token)+"&limit=1");return rows[0]||null}
 async function existingResponse(b:any){
- if(b.payment==="stripe"&&b.status==="awaiting_payment"&&b.stripe_session_id){const {stripe}=stripeClient();const s=await stripe.checkout.sessions.retrieve(b.stripe_session_id);if(s.livemode&&s.status==="open"&&s.url)return {...publicBooking(b),checkout_url:s.url};}
+ if(b.payment==="stripe"&&b.status==="awaiting_payment"&&b.stripe_session_id){const {stripe}=stripeClient();const s=await stripe.checkout.sessions.retrieve(b.stripe_session_id);if(validSession(s,b.id)&&s.status==="open"&&s.url)return {...publicBooking(b),checkout_url:s.url};}
  return publicBooking(b);
 }
 async function book(req:Request,p:any){
@@ -81,6 +82,7 @@ async function book(req:Request,p:any){
     mode:"payment",ui_mode:"hosted_page",integration_identifier:"hosted_web_0002-qzmrwpta",
     customer_email:email,client_reference_id:id,metadata:{booking_id:id,application:"carlomes-dj-booking"},
     adaptive_pricing:{enabled:false},
+    allow_promotion_codes:true,name_collection:{individual:{enabled:true,optional:false}},
     line_items:[{quantity:1,price_data:{currency:"eur",unit_amount:pack.cents,product_data:{name:"Carlo.Mes DJ - "+pack.name}}}],
     expires_at:Math.floor(started/1000)+2160,
     success_url:SITE+"?booking="+id+"&return=success",
@@ -91,7 +93,7 @@ async function book(req:Request,p:any){
    session=attempt.stripe_session_id?await stripe.checkout.sessions.retrieve(attempt.stripe_session_id):await stripe.checkout.sessions.create(attempt.checkout_params as Stripe.Checkout.SessionCreateParams,{idempotencyKey:"dj-booking-"+token});
    if(!attempt.stripe_session_id)await db("dj_checkout_attempts?token="+eq(token),"PATCH",{stripe_session_id:session.id});
   }catch{err("Impossibile iniziare il pagamento online. Riprova tra poco o scegli i contanti.",503)}
-  if(session.status!=="open"||!session.url||session.amount_total!==total||session.livemode!==(mode==="live"))err("La sessione di pagamento non risulta valida.",503);
+  if(session.status!=="open"||!session.url||session.amount_subtotal!==total||session.livemode!==(mode==="live"))err("La sessione di pagamento non risulta valida.",503);
  }
  let b:any;
  try{
@@ -110,6 +112,27 @@ async function book(req:Request,p:any){
  if(isOnline&&b.status==="awaiting_payment"&&b.stripe_session_id===session.id)return {...publicBooking(b),checkout_url:session.url};
  return publicBooking(b);
 }
+async function checkoutStatus(req:Request,p:any,cancel:boolean){
+ await throttle(req,cancel?"cancel_checkout":"status",cancel?60:300,3600);
+ const id=uid(p.id),token=uid(p.token);
+ let b=await existing(token);
+ if(!b||b.id!==id)err("Prenotazione non trovata.",404);
+ if(b.payment!=="stripe"||!["awaiting_payment","processing"].includes(b.status))return publicBooking(b);
+ const {stripe}=stripeClient();
+ let s=await stripe.checkout.sessions.retrieve(b.stripe_session_id);
+ if(!validSession(s,id))err("Impossibile verificare il pagamento.",503);
+ if(cancel&&s.status==="open"&&s.payment_status==="unpaid"){
+  try{s=await stripe.checkout.sessions.expire(s.id)}catch{
+   s=await stripe.checkout.sessions.retrieve(s.id);
+   if(s.status==="open")err("Non riesco ad annullare il pagamento. Riprova.",503);
+  }
+ }
+ if(s.status==="complete"||s.status==="expired"){
+  await reconcile(s,id,"return:"+s.id+":"+s.status+":"+s.payment_status,"return");
+  b=await existing(token);
+ }
+ return {...publicBooking(b),checkout_status:s.status};
+}
 async function allRows(path:string){const rows:any[]=[];for(let i=0;i<100;i++){const a=await db(path+"&limit=500&offset="+(i*500));rows.push(...a);if(a.length<500)return rows}return rows}
 Deno.serve(async(req)=>{
  if(req.method==="OPTIONS")return json({});
@@ -123,13 +146,14 @@ Deno.serve(async(req)=>{
    case "config": {await throttle(req,"config",240,3600);return json(await config());}
    case "availability":{await throttle(req,"availability",150,3600);const from=date(p.from),to=date(p.to);if(to<from||to>shift(from,100))err("Periodo non valido.");const rows=await db("dj_days?select=day&day=gte."+from+"&day=lt."+to);return json({dates:rows.map((d:any)=>d.day)});}
    case "book":return json(await book(req,p));
-   case "status":{await throttle(req,"status",300,3600);const b=await existing(uid(p.token));if(!b||b.id!==uid(p.id))err("Prenotazione non trovata.",404);return json(publicBooking(b));}
+   case "status":return json(await checkoutStatus(req,p,false));
+   case "cancel_checkout":return json(await checkoutStatus(req,p,true));
    default:{
     if(!p.action.startsWith("admin_"))err("Operazione non valida.",404);
     if(!await adminUser(req))err("Accesso riservato. Controlla che il tuo utente sia autorizzato nel database.",403);
     if(p.action==="admin_list"){
      // Token and payment session are deliberately excluded from dashboard responses.
-     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
+     const fields="id,code,place_id,event_date,start_time,end_time,end_next_day,first_name,last_name,email,phone,event_type,guests,venue,address,province,songs,notes,package_id,base_cents,travel_cents,total_cents,discount_cents,paid_cents,payment,payment_state,status,created_at,paid_at,admin_note,event_state,price_revision";
      const [bookings,days,settings]=await Promise.all([allRows("dj_bookings?select="+fields+"&order=event_date.desc,id.desc"),allRows("dj_days?select=day,kind,booking_id,reason&order=day.asc"),config()]);return json({bookings,days,settings});
     }
     if(p.action==="admin_settings"){if(!Array.isArray(p.settings?.packages))err("Impostazioni non valide.");if(p.settings.accepting_bookings&&!p.settings.cash_enabled&&(!p.settings.stripe_enabled||!stripeReady()))err("Lascia attivi i contanti finché Stripe non è configurato, oppure sospendi le prenotazioni.");await rpc("dj_update_config",{p:{...p.settings,booking_notice:CUSTOMER_NOTICE,travel_enabled:false,travel_cents:0}});return json({settings:await config()});}

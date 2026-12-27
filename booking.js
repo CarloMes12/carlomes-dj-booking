@@ -2,6 +2,8 @@
 const steps=["Data e ora","Dettagli","Pacchetto","Pagamento","Riepilogo"];
 const content=$("#step-content"),nav=$("#nav"),next=$("#next"),back=$("#back"),error=$("#error");
 const state={step:0,date:"",month:monthOf(),start:"18:00",end:"23:00",first:"",last:"",email:"",phone:"",type:"",custom:"",guests:"",venue:"",address:"",songs:"",notes:"",privacy:false,package:"",payment:"",token:crypto.randomUUID(),bookingId:crypto.randomUUID(),checkoutStarted:null};
+const PENDING_KEY="carlomes.dj.checkout.v8";
+let returnGeneration=0;
 let settings=null,blocked={},availabilityOK=false,loadingDays=false,requestSerial=0,busy=false;
 const types=["Compleanno","Matrimonio","Festa privata","Festa scolastica","Festa di laurea","Evento aziendale","Sagra / evento pubblico","Altro"];
 function currentPackage(){return PACKAGES.find(p=>p.id===state.package&&p.enabled!==false)}
@@ -10,7 +12,11 @@ function fmt(c){return new Intl.NumberFormat("it-IT",{maximumFractionDigits:2}).
 function setSettings(c){settings=c;for(const p of PACKAGES){const data=c.packages.find(x=>x.id===p.id);p.cents=data?.price_cents??p.cents;p.enabled=data?.enabled===true}if(state.package&&!currentPackage())state.package="";if(state.payment&&!availablePayment(state.payment))state.payment="";const open=c.accepting_bookings;$("#site-status").classList.toggle("closed",!open);$("#site-status").innerHTML='<span class="status-orb"></span><span>'+ (open?"Prenotazioni aperte":"Prenotazioni sospese")+'</span>';const msg=[!c.accepting_bookings?"Al momento le nuove prenotazioni sono sospese.":"",CUSTOMER_NOTICE].filter(Boolean).join(" ");showError($("#site-notice"),msg)}
 async function loadSettings(){const c=await api("config");setSettings(c);return c}
 function updateSide(){const aside=$("#live-summary");if(!aside)return;const p=currentPackage();aside.innerHTML='<div class="aside-head"><div class="summary-icon">♫</div><div><h3>La tua festa</h3><span class="muted">Riepilogo in tempo reale</span></div></div><div class="aside-line"><span>Data</span><strong>'+esc(state.date?dateLabel(state.date):"Da scegliere")+'</strong></div>'+(state.date?'<div class="aside-line"><span>Orario</span><strong>'+esc(state.start+" – "+state.end)+'</strong></div>':"")+'<div class="aside-line"><span>Luogo</span><strong>'+esc(state.address.trim()||"Da scegliere")+'</strong></div><div class="aside-line"><span>Pacchetto</span><strong>'+esc(p?p.name:"Da scegliere")+'</strong></div><div class="live-total"><span>Totale</span><strong>'+esc(p?money(p.cents):"—")+'</strong></div>'; }
-function paymentOption(method,total){const cash=method==="cash";const enabled=availablePayment(method);const selected=state.payment===method;return '<button type="button" data-payment="'+method+'" class="payment-option '+(cash?"cash ":"")+(selected?"selected":"")+'" aria-pressed="'+selected+'" '+(!enabled?"disabled":"")+'><span class="payment-icon">'+(cash?"€":"▰")+'</span><span><strong>'+(cash?"Contanti alla festa":"Carta / pagamento online")+'</strong><small>'+(enabled?cash?"Porta l’importo esatto: "+money(total):"Pagamento sicuro tramite Stripe":"Temporaneamente non disponibile")+'</small></span><span class="mark">✓</span></button>'}
+function paymentOption(method,total){
+ const cash=method==="cash",enabled=availablePayment(method),selected=state.payment===method;
+ const methods='<span class="pay-brands">'+[["card","Carte di credito / debito"],["apple","Apple Pay"],["google","Google Pay"],["paypal","PayPal"],["klarna","Klarna"],["satispay","Satispay"],["link","Link"]].map(([cls,label])=>'<span class="pay-brand '+cls+'">'+label+'</span>').join("")+'</span>';
+ return '<button type="button" data-payment="'+method+'" class="payment-option '+(cash?"cash ":"")+(selected?"selected":"")+'" aria-pressed="'+selected+'" '+(!enabled?"disabled":"")+'><span class="payment-icon">'+(cash?"€":"▰")+'</span><span class="pay-body"><strong>'+(cash?"Contanti alla festa":"Pagamento online con Stripe")+'</strong><small>'+(enabled?cash?"Porta l’importo esatto: "+money(total):"Pagamento sicuro · scegli il metodo su Stripe":"Temporaneamente non disponibile")+'</small>'+(!cash&&enabled?methods+'<small class="pay-hint">I metodi effettivi dipendono da dispositivo e importo. Puoi inserire un codice sconto su Stripe.</small>':"")+'</span><span class="mark">✓</span></button>';
+}
 
 function alternateDay(){return state.end<state.start&&state.end!=="00:00"}
 function displayErr(v){showError(error,v)}
@@ -32,7 +38,7 @@ function syncDetails(){const f=$("#details");if(!f)return;for(const [k,v] of new
 function detailIssue(){if(!state.first.trim()||!state.last.trim())return "Inserisci nome e cognome.";if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(state.email.trim()))return "Inserisci un indirizzo e-mail valido.";if(!/^[+\d][\d\s().-]{5,31}$/.test(state.phone.trim()))return "Inserisci un numero di telefono valido.";if(state.address.trim().length<3)return "Inserisci l’indirizzo della festa.";if(!state.type)return "Scegli il tipo di festa.";if(state.type==="Altro"&&!state.custom.trim())return "Scrivi il tipo di festa.";if(state.guests&&(!Number.isInteger(Number(state.guests))||Number(state.guests)<1||Number(state.guests)>10000))return "Inserisci un numero di invitati valido.";return ""}
 function row(k,v){return '<div class="summary-line"><span>'+esc(k)+'</span><span>'+esc(v)+'</span></div>'}
 function draw(){
- progress();displayErr("");nav.hidden=false;updateSide();back.hidden=state.step===0;next.textContent=state.step===4?(state.payment==="cash"?"Conferma prenotazione":"Vai al pagamento →"):"Continua →";next.disabled=busy;
+ progress();displayErr("");nav.hidden=false;$("#progress").hidden=false;$(".hero").hidden=false;back.disabled=false;updateSide();back.hidden=state.step===0;next.textContent=state.step===4?(state.payment==="cash"?"Conferma prenotazione":"Vai al pagamento →"):"Continua →";next.disabled=busy;
  if(state.step===0){
  content.innerHTML=title("Quando sarà la festa?","Scegli una giornata disponibile e imposta l'orario.")+'<div class="date-layout"><div id="calendar-wrap">'+calendar(state.month,state.date,blocked)+'</div><div class="time-panel"><p class="muted">Data scelta</p><div class="date-display" id="date-display">'+esc(dateLabel(state.date))+'</div><div class="form-grid"><label>Ora di inizio<input type="time" name="start" value="'+esc(state.start)+'" required></label><label>Ora di fine<input type="time" name="end" value="'+esc(state.end)+'" required></label></div><div id="overnight" class="notice" '+(state.end<state.start?"":"hidden")+'>La festa termina il giorno successivo.</div><div class="duration-box"><span>Durata evento</span><strong id="duration">—</strong></div><p class="address-help">L’intera giornata è riservata alla tua festa.</p></div></div><div class="legend"><span><i class="legend-free"></i>Disponibile</span><span><i class="legend-reserved"></i>Non disponibile</span></div><div id="calendar-message" class="notice" '+(availabilityOK?"hidden":"")+'>'+(loadingDays?"Caricamento disponibilità…":"Calendario non ancora verificato.")+'</div>';
  bindCalendar();updateDuration();loadCalendar();
@@ -49,7 +55,7 @@ function draw(){
  content.querySelectorAll("[data-payment]").forEach(b=>b.onclick=()=>{state.payment=b.dataset.payment;draw()})
  } else{
  const p=currentPackage(),total=p.cents;
- content.innerHTML=title("È tutto pronto?","Controlla i dettagli prima di confermare la tua prenotazione.")+'<div class="summary-grid"><div class="summary-card"><h3>La tua festa</h3>'+row("Data",dateLabel(state.date))+row("Orario",state.start+" – "+state.end+(state.end<state.start?" del giorno successivo":""))+row("Tipo",state.type==="Altro"?state.custom:state.type)+row("Luogo",state.address)+(state.venue?row("Locale",state.venue):"")+(state.guests?row("Invitati",state.guests):"")+row("Cliente",state.first+" "+state.last)+row("E-mail",state.email)+row("Telefono",state.phone)+(state.songs?row("Musica",state.songs):"")+(state.notes?row("Note",state.notes):"")+'</div><div class="summary-card"><h3>Riepilogo costi</h3>'+row(p.name,money(p.cents))+row("Pagamento",state.payment==="cash"?"Contanti alla festa":"Online con Stripe")+'<div class="total">Totale <strong>'+money(total)+'</strong></div><div class="notice">'+(state.payment==="cash"?"Porta "+money(total)+" esatti. La prenotazione sarà confermata, il pagamento resta da incassare.":"La data sarà confermata solo dopo la verifica del pagamento da Stripe.")+'</div></div></div><label class="checkline" style="margin-top:20px"><input type="checkbox" name="privacy" '+(state.privacy?"checked":"")+'><span>Ho verificato i dati e accetto che vengano utilizzati per organizzare l’evento e comunicare in merito alla prenotazione.</span></label>';
+ content.innerHTML=title("È tutto pronto?","Controlla i dettagli prima di confermare la tua prenotazione.")+'<div class="summary-grid"><div class="summary-card"><h3>La tua festa</h3>'+row("Data",dateLabel(state.date))+row("Orario",state.start+" – "+state.end+(state.end<state.start?" del giorno successivo":""))+row("Tipo",state.type==="Altro"?state.custom:state.type)+row("Luogo",state.address)+(state.venue?row("Locale",state.venue):"")+(state.guests?row("Invitati",state.guests):"")+row("Cliente",state.first+" "+state.last)+row("E-mail",state.email)+row("Telefono",state.phone)+(state.songs?row("Musica",state.songs):"")+(state.notes?row("Note",state.notes):"")+'</div><div class="summary-card"><h3>Riepilogo costi</h3>'+row(p.name,money(p.cents))+row("Pagamento",state.payment==="cash"?"Contanti alla festa":"Online con Stripe")+'<div class="total">Totale <strong>'+money(total)+'</strong></div><div class="notice">'+(state.payment==="cash"?"Porta "+money(total)+" esatti. La prenotazione sarà confermata, il pagamento resta da incassare.":"Hai un codice sconto? Inseriscilo su Stripe. La data sarà confermata solo dopo la verifica del pagamento.")+'</div></div></div><label class="checkline" style="margin-top:20px"><input type="checkbox" name="privacy" '+(state.privacy?"checked":"")+'><span>Ho verificato i dati e accetto che vengano utilizzati per organizzare l’evento e comunicare in merito alla prenotazione.</span></label>';
  }
  next.disabled=busy||!settings?.accepting_bookings||(state.step===0&&!availabilityOK);
 }
@@ -73,17 +79,70 @@ next.onclick=async()=>{if(busy||!settings?.accepting_bookings)return;displayErr(
  if(state.step<4){requestSerial++;state.step++;draw();$("#wizard").scrollIntoView({behavior:"smooth",block:"start"});return}
  busy=true;next.disabled=true;back.disabled=true;next.innerHTML='<span class="spinner"></span> Verifica…';
  try{state.checkoutStarted??=Date.now();const result=await api("book",{id:state.bookingId,checkout_started:state.checkoutStarted,token:state.token,date:state.date,start:state.start,end:state.end,first:state.first.trim(),last:state.last.trim(),email:state.email.trim(),phone:state.phone.trim(),type:state.type==="Altro"?state.custom.trim():state.type,guests:state.guests?Number(state.guests):null,venue:state.venue.trim(),address:state.address.trim(),songs:state.songs.trim(),notes:state.notes.trim(),package_id:state.package,payment:state.payment,price_revision:settings.revision,expected_total_cents:currentPackage().cents,privacy:state.privacy});
- if(result.checkout_url){sessionStorage.setItem("dj_token_"+result.id,state.token);location.assign(result.checkout_url);return}
+ if(result.checkout_url){
+  sessionStorage.setItem("dj_token_"+result.id,state.token);
+  sessionStorage.setItem(PENDING_KEY,JSON.stringify({id:result.id,token:state.token,draft:{...state},saved:Date.now()}));
+  busy=false;back.disabled=false;next.disabled=false;next.textContent="Vai al pagamento →";
+  location.assign(result.checkout_url);return
+ }
+ busy=false;back.disabled=false;
+ if(["awaiting_payment","processing"].includes(result.status)){statusReturn(result.id,state.token,"success");return}
  confirmView(result);
  }catch(e){busy=false;back.disabled=false;
  if(/impostazioni o i prezzi|non disponibile|temporaneamente sospese/i.test(e.message)){try{await loadSettings();state.token=crypto.randomUUID();state.bookingId=crypto.randomUUID();state.checkoutStarted=null;state.step=settings.accepting_bookings&&!/giornata|data/i.test(e.message)?2:0;state.privacy=false;draw()}catch{/* show original error */}}
  displayErr(e.message);next.disabled=busy||!settings?.accepting_bookings||(state.step===0&&!availabilityOK);next.textContent=state.step===4?(state.payment==="cash"?"Conferma prenotazione":"Vai al pagamento →"):"Continua →"}
 };
-function confirmView(b){nav.hidden=true;$("#progress").hidden=true;$(".hero").hidden=true;$("#live-summary").hidden=true;$(".booking-layout").classList.add("single");displayErr("");if(b.status==="confirmed"){
- const cash=b.payment==="cash";const test=b.payment_state==="test_paid";content.innerHTML='<div class="confirm-view"><div class="confirm-icon">✓</div><h2>'+(test?"Pagamento non valido":cash?"Prenotazione confermata!":"Grazie per il pagamento!")+'</h2><p class="muted">'+(test?"Questa transazione non corrisponde a un incasso reale.":cash?"La giornata è riservata per la tua festa.":"La prenotazione è confermata e il pagamento è stato verificato.")+'</p><div class="reference">'+esc(b.code)+'</div><p>'+esc(dateLabel(b.date))+' · '+esc(money(b.total_cents))+'</p>'+(cash?'<div class="notice success">Ricordati di portare l’importo esatto di '+esc(money(b.total_cents))+' il giorno della festa.</div>':"")+'<a class="button primary" href="https://carlomes.shop">Torna allo shop</a></div>';
- }else {content.innerHTML='<div class="confirm-view"><h2>Pagamento non ancora confermato</h2><p class="muted">'+(b.status==="payment_failed"||b.status==="cancelled"?"La prenotazione non è stata completata. Puoi provare di nuovo.":"Stiamo verificando il pagamento. La prenotazione non risulta ancora pagata.")+'</p><a class="button secondary" href="./">Torna alle prenotazioni</a></div>'}
+function pendingCheckout(){
+ try{const p=JSON.parse(sessionStorage.getItem(PENDING_KEY)||"null");return p&&p.id&&p.token?p:null}catch{return null}
 }
-async function statusReturn(id,token,returned){nav.hidden=true;$("#progress").hidden=true;$(".hero").hidden=true;$("#live-summary").hidden=true;$(".booking-layout").classList.add("single");content.innerHTML='<div class="confirm-view"><span class="spinner"></span><h2>Verifica pagamento…</h2><p class="muted">Attendiamo la conferma da Stripe.</p></div>';if(!token){content.innerHTML='<div class="confirm-view"><h2>Pagamento in verifica</h2><p class="muted">Non possiamo verificare questa prenotazione da questo browser. Contatta Carlo.Mes.</p><a class="button secondary" href="./">Torna al sito</a></div>';return}
- let delay=1500;for(let i=0;i<15;i++){try{const b=await api("status",{id,token});if(b.status==="confirmed"||b.status==="payment_failed"||b.status==="cancelled"){confirmView(b);return}if(returned==="cancel"){confirmView(b);return}}catch(e){displayErr(e.message)}await new Promise(r=>setTimeout(r,delay));delay=Math.min(3000,delay+250)}confirmView({status:"pending"});}
+function clearPending(id){const p=pendingCheckout();if(!id||p?.id===id)sessionStorage.removeItem(PENDING_KEY)}
+function returnView(){busy=false;back.disabled=false;next.disabled=false;nav.hidden=true;$("#progress").hidden=true;$(".hero").hidden=true;$("#live-summary").hidden=true;$(".booking-layout").classList.add("single");displayErr("");window.scrollTo(0,0)}
+function confirmView(b){
+ returnView();
+ if(b.status!=="confirmed"){return returnMessage("failed",b.id,null)}
+ clearPending(b.id);
+ const cash=b.payment==="cash",test=b.payment_state==="test_paid",paid=b.paid_cents??b.total_cents,discount=b.discount_cents||0;
+ content.innerHTML='<div class="confirm-view"><div class="confirm-icon">✓</div><h2>'+(test?"Pagamento non valido":cash?"Prenotazione confermata!":"Pagamento approvato!")+'</h2><p class="muted">'+(test?"Questa transazione non corrisponde a un incasso reale.":cash?"La giornata è riservata per la tua festa.":"La tua festa è prenotata! Il pagamento è stato verificato da Stripe.")+'</p><div class="reference">'+esc(b.code)+'</div><p>'+esc(dateLabel(b.date))+'</p>'+(!cash&&!test?'<div class="receipt-box">'+row("Prezzo pacchetto",money(b.total_cents))+(discount?row("Sconto applicato","− "+money(discount)):"")+'<div class="total">Pagato <strong>'+esc(money(paid))+'</strong></div></div>':"")+(cash?'<div class="notice success">Ricordati di portare l’importo esatto di '+esc(money(b.total_cents))+' il giorno della festa.</div>':"")+'<a class="button primary" href="https://carlomes.shop">Torna allo shop</a></div>';
+}
+async function restartCheckout(id,keepDraft){
+ ++returnGeneration;
+ const p=pendingCheckout(),draft=p?.id===id?p.draft:null;
+ clearPending(id);sessionStorage.removeItem("dj_token_"+id);
+ history.replaceState(null,"",location.pathname);
+ if(!keepDraft||!draft){location.replace(location.pathname);return}
+ Object.assign(state,draft,{token:crypto.randomUUID(),bookingId:crypto.randomUUID(),checkoutStarted:null,step:4,privacy:false});
+ try{await loadSettings();if(!currentPackage())state.step=2;else if(!availablePayment(state.payment))state.step=3;
+ $("#progress").hidden=false;$(".hero").hidden=false;draw();$("#wizard").scrollIntoView({block:"start"});displayErr("Controlla i dati e riprova il pagamento.");
+ }catch(e){returnView();content.innerHTML='<div class="confirm-view"><h2>Servizio non disponibile</h2><p class="muted">Riprova tra poco.</p><a class="button primary" href="./">Torna alle prenotazioni</a></div>'}
+}
+function returnMessage(kind,id,token){
+ returnView();
+ const failed=kind==="failed",pending=kind==="pending",cancel=kind==="cancel",checking=kind==="checking",unknown=kind==="unknown";
+ const heading=failed?"Pagamento annullato":pending?"Pagamento in elaborazione":cancel?"Pagamento interrotto":unknown?"Impossibile verificare il pagamento":"Verifica del pagamento";
+ const message=failed?"Non è stato registrato alcun incasso. Puoi riprovare o annullare la prenotazione.":pending?"Stripe non ha ancora confermato il pagamento. Non effettuare un secondo pagamento: puoi controllare di nuovo lo stato.":cancel?"Chiudiamo la sessione Stripe per liberare la tua data.":unknown?"Non possiamo confermare lo stato da questo browser. Contatta Carlo.Mes.":"Attendiamo la risposta di Stripe. Se necessario, puoi controllare di nuovo.";
+ content.innerHTML='<div class="confirm-view return-panel"><div class="return-status '+(failed?"warning":"")+'">'+(checking?'<span class="spinner"></span>':failed?"↶":"↗")+'</div><h2>'+heading+'</h2><p class="muted">'+message+'</p><div class="return-actions">'+(failed?'<button type="button" class="button primary" id="retry-payment">Riprova il pagamento</button><button type="button" class="button secondary" id="leave-payment">Annulla prenotazione</button>':(token?'<button type="button" class="button primary" id="check-payment">'+(cancel?"Riprova annullamento":"Controlla stato")+'</button>':"")+'<a class="button secondary" href="https://carlomes.shop">Torna allo shop</a>')+'</div></div>';
+ if(failed){$("#retry-payment").onclick=()=>restartCheckout(id,true);$("#leave-payment").onclick=()=>restartCheckout(id,false)}
+ else if(token)$("#check-payment").onclick=()=>statusReturn(id,token,cancel?"cancel":"success");
+}
+async function statusReturn(id,token,returned){
+ const generation=++returnGeneration;
+ if(!token){returnMessage("unknown",id,token);return}
+ const cancelling=returned==="cancel";returnMessage(cancelling?"cancel":"checking",id,token);
+ try{
+ const b=await api(cancelling?"cancel_checkout":"status",{id,token});
+ if(generation!==returnGeneration)return;
+ if(b.status==="confirmed"){confirmView(b);return}
+ if(b.status==="payment_failed"||b.status==="cancelled"){returnMessage("failed",id,token);return}
+ if(b.checkout_status==="open"&&!cancelling){returnMessage("pending",id,token);const button=$("#check-payment");if(button){button.textContent="Annulla pagamento";button.onclick=()=>statusReturn(id,token,"cancel")}return}
+ returnMessage("pending",id,token);
+ }catch(e){if(generation!==returnGeneration)return;returnMessage(cancelling?"cancel":"pending",id,token);displayErr(e.message)}
+}
 const params=new URLSearchParams(location.search);
-if(params.has("booking")){const id=params.get("booking");const token=sessionStorage.getItem("dj_token_"+id);statusReturn(id,token,params.get("return"))}else (async()=>{try{await loadSettings();draw()}catch(e){$("#site-status").innerHTML='<span class="status-orb"></span><span>Servizio non disponibile</span>';$("#site-status").classList.add("closed");content.innerHTML='<div class="confirm-view"><h2>Servizio momentaneamente non disponibile</h2><p class="muted">Riprova tra poco.</p><button class="button secondary" id="retry">Riprova</button></div>';$("#retry").onclick=()=>location.reload();displayErr(e.message)}})();
+async function init(){
+ const p=pendingCheckout();
+ if(params.has("booking")){const id=params.get("booking");statusReturn(id,sessionStorage.getItem("dj_token_"+id)||(p?.id===id?p.token:null),params.get("return"));return}
+ if(p){statusReturn(p.id,p.token,"cancel");return}
+ try{await loadSettings();draw()}catch(e){$("#site-status").innerHTML='<span class="status-orb"></span><span>Servizio non disponibile</span>';$("#site-status").classList.add("closed");content.innerHTML='<div class="confirm-view"><h2>Servizio momentaneamente non disponibile</h2><p class="muted">Riprova tra poco.</p><button class="button secondary" id="retry">Riprova</button></div>';$("#retry").onclick=()=>location.reload();displayErr(e.message)}
+}
+window.addEventListener("pageshow",e=>{if(e.persisted){busy=false;back.disabled=false;next.disabled=false;const p=pendingCheckout();if(p)statusReturn(p.id,p.token,"cancel");else if(!nav.hidden)draw()}});
+init();

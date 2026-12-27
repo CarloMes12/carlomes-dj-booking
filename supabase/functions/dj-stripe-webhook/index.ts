@@ -1,5 +1,6 @@
 import Stripe from "npm:stripe@23.4.0";
-import { db, eq, rpc } from "../_shared/db.ts";
+import { db, eq } from "../_shared/db.ts";
+import { reconcile } from "../_shared/stripe-booking.ts";
 const EVENTS=new Set(["checkout.session.completed","checkout.session.async_payment_succeeded","checkout.session.async_payment_failed","checkout.session.expired"]);
 Deno.serve(async(req)=>{
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
@@ -21,9 +22,7 @@ Deno.serve(async(req)=>{
  // An abandoned checkout could expire before a reservation was made.
  if(!d.length&&s.status==="expired")return new Response("No reservation");
  if(!d.length||typeof s.amount_total!=="number"||!s.currency)return new Response("Booking missing or invalid",{status:500});
- const currentType=s.payment_status==="paid"?"checkout.session.completed":s.status==="expired"?"checkout.session.expired":event.type==="checkout.session.async_payment_failed"?"checkout.session.async_payment_failed":s.status==="complete"?"checkout.session.completed":null;
- if(!currentType)return new Response("Ignored");
- await rpc("dj_stripe_event",{p_event:event.id,p_type:currentType,p_id:s.metadata.booking_id,p_session:s.id,p_total:s.amount_total,p_currency:s.currency,p_live:s.livemode,p_paid:s.payment_status==="paid"});
+ await reconcile(s,s.metadata.booking_id,event.id,event.type);
  return new Response("OK");
  }catch{console.error("DJ webhook fulfillment failed; Stripe will retry");return new Response("Retry",{status:500})}
 });

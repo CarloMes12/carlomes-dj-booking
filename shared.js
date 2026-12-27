@@ -17,14 +17,15 @@ function timeLabel(b){return String(b.start_time||b.start||"").slice(0,5)+" – 
 function monthOf(s=today()){return s.slice(0,7)+"-01"}
 function monthShift(s,delta){const d=localDate(s);d.setUTCMonth(d.getUTCMonth()+delta);return iso(d)}
 function nextDay(s){const d=localDate(s);d.setUTCDate(d.getUTCDate()+1);return iso(d)}
-function calendar(month,selected,states,{admin=false,multi=null}={}){
+function calendar(month,selected,states,{admin=false,multi=null,continuation=""}={}){
  const d=localDate(month);const offset=(d.getUTCDay()+6)%7;const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
  let html='<div class="calendar-header"><button class="cal-nav" type="button" data-month="-1" aria-label="Mese precedente" '+(!admin&&month<=monthOf()?"disabled":"")+'>‹</button><strong>'+esc(new Intl.DateTimeFormat("it-IT",{month:"long",year:"numeric",timeZone:"UTC"}).format(d))+'</strong><button class="cal-nav" type="button" data-month="1" aria-label="Mese successivo">›</button></div><div class="calendar-grid">'+["Lun","Mar","Mer","Gio","Ven","Sab","Dom"].map(x=>'<span class="weekday">'+x+'</span>').join("");
  for(let i=0;i<offset;i++)html+='<span></span>';
  for(let day=1;day<=last;day++){const date=month.slice(0,8)+String(day).padStart(2,"0");const state=states[date]||"";const unavailable=date<today()||!!state;
  const chosen=multi?multi.has(date):date===selected;
- let cls=["day",date===today()?"today":"",chosen?(multi?"bulk-selected":"selected"):"",multi&&date===selected&&!chosen?"day-inspected":"",date<today()?"past":"",admin?state:state?"unavailable":""].filter(Boolean).join(" ");
- html+='<button type="button" class="'+cls+'" data-date="'+date+'" aria-label="'+esc(dateLabel(date)+(state?", "+(admin?({reserved:"prenotato",blocked:"bloccato",pending:"in verifica"}[state]||"non disponibile"):"non disponibile"):""))+'" aria-pressed="'+chosen+'" '+(!admin&&unavailable?"disabled":"")+'><span>'+day+'</span>'+(multi&&chosen?'<span class="day-check" aria-hidden="true">✓</span>':"")+'</button>'}
+ const secondDay=!admin&&continuation===date&&!unavailable&&!chosen;
+ let cls=["day",date===today()?"today":"",chosen?(multi?"bulk-selected":"selected"):"",multi&&date===selected&&!chosen?"day-inspected":"",date<today()?"past":"",secondDay?"day-continuation":"",admin?state:state?"unavailable":""].filter(Boolean).join(" ");
+ html+='<button type="button" class="'+cls+'" data-date="'+date+'" aria-label="'+esc(dateLabel(date)+(secondDay?", fine evento":"")+(state?", "+(admin?({reserved:"prenotato",blocked:"bloccato",pending:"in verifica"}[state]||"non disponibile"):"non disponibile"):""))+'" aria-pressed="'+chosen+'" '+(!admin&&unavailable?"disabled":"")+'><span>'+day+'</span>'+(multi&&chosen?'<span class="day-check" aria-hidden="true">✓</span>':"")+'</button>'}
  return html+"</div>";
 }
 async function api(action,payload={},token=""){
@@ -79,3 +80,4 @@ function notifyToast(message,tone="success"){
 }
 /* Form validation stays inside the interface, even when a built-in constraint fails. */
 function formIssue(form){const field=Array.from(form.elements).find(el=>el.willValidate&&!el.validity.valid);if(!field)return null;const label=field.closest("label")?.querySelector(".field-label")?.textContent||field.closest("label")?.textContent?.trim()||field.name||"Campo";let message=field.validity.valueMissing?"Compila questo campo.":field.validity.typeMismatch?"Inserisci un valore valido.":field.validity.rangeUnderflow||field.validity.rangeOverflow?"Il valore è fuori dai limiti consentiti.":field.validity.stepMismatch?"Inserisci un valore valido.":"Controlla il valore inserito.";field.focus();return label+": "+message}
+

@@ -41,7 +41,7 @@ function stripeClient(){
  if(!stripeReady())err("Pagamento online non ancora configurato. Puoi scegliere i contanti.",503);
  return {stripe:new Stripe(key,{apiVersion:"2026-12-16.endive",httpClient:Stripe.createFetchHttpClient(),timeout:10000,maxNetworkRetries:1}),mode};
 }
-function publicBooking(b:any){return {id:b.id,code:b.code,date:b.event_date,total_cents:b.total_cents,discount_cents:b.discount_cents??0,paid_cents:b.paid_cents??null,status:b.status,payment:b.payment,payment_state:b.payment_state}}
+function publicBooking(b:any){return {id:b.id,code:b.code,date:b.event_date,start_time:b.start_time,end_time:b.end_time,end_next_day:b.end_next_day,total_cents:b.total_cents,discount_cents:b.discount_cents??0,paid_cents:b.paid_cents??null,status:b.status,payment:b.payment,payment_state:b.payment_state}}
 async function existing(token:string){const rows=await db("dj_bookings?select=*&token="+eq(token)+"&limit=1");return rows[0]||null}
 async function existingResponse(b:any){
  if(b.payment==="stripe"&&b.status==="awaiting_payment"&&b.stripe_session_id){const {stripe}=stripeClient();const s=await stripe.checkout.sessions.retrieve(b.stripe_session_id);if(validSession(s,b.id)&&s.status==="open"&&s.url)return {...publicBooking(b),checkout_url:s.url};}
@@ -66,7 +66,7 @@ async function book(req:Request,p:any){
  if(p.payment==="cash"&&!c.cash_enabled||p.payment==="stripe"&&(!c.stripe_enabled||!c.stripe_ready))err("Metodo di pagamento non disponibile.",409);
  const venue=text(p.venue||"",120,false),songs=text(p.songs||"",1000,false),notes=text(p.notes||"",1000,false);
  const isOnline=p.payment==="stripe";
- const dates=[eventDate,...(end<start&&end!=="00:00"?[shift(eventDate,1)]:[])];
+ const dates=[eventDate,...(end<start?[shift(eventDate,1)]:[])];
  const holds=await db("dj_days?select=day&day=in.("+dates.join(",")+")");if(holds.length)err("Questa giornata non è più disponibile. Scegline un'altra.",409);
  const total=pack.cents;
  if(p.expected_total_cents!==total)err("Le impostazioni o i prezzi sono cambiati. Controlla nuovamente il riepilogo.",409);
@@ -181,3 +181,4 @@ Deno.serve(async(req)=>{
   return json({error:"Servizio momentaneamente non disponibile. Riprova più tardi."},503);
  }
 });
+

@@ -41,11 +41,30 @@ function render(j:any,c:ReturnType<typeof config>){
  if(b.songs)fields.push(["Preferenze musicali",val(b.songs)]);
  if(b.notes)fields.push(["Richieste speciali",val(b.notes)]);
  }
- const rows=fields.map(([l,v])=>'<tr><td style="padding:10px 0;border-bottom:1px solid #e8e4ef;color:#625b72;font-size:13px;width:40%;vertical-align:top">'+esc(l)+'</td><td style="padding:10px 0 10px 12px;border-bottom:1px solid #e8e4ef;color:#202832;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top">'+esc(v)+'</td></tr>').join("");
+ const rows=fields.map(([l,v])=>'<tr><td style="padding:10px 0;border-bottom:1px solid #d5cdec;color:#625b72;font-size:13px;width:40%;vertical-align:top">'+esc(l)+'</td><td style="padding:10px 0 10px 12px;border-bottom:1px solid #d5cdec;color:#202832;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top">'+esc(v)+'</td></tr>').join("");
+ // The processor's receipt documents payment, not fiscal certification.
+ let receiptTitle="",receiptText="";
+ if(!admin&&!test&&["confirmation","resend"].includes(j.kind)){
+  if(b.payment==="cash"){
+   receiptTitle="Scontrino cartaceo";
+   receiptText=b.payment_state==="paid"?"Conserva lo scontrino cartaceo ricevuto al momento del pagamento.":"Il giorno della festa ti consegneremo lo scontrino cartaceo al momento del pagamento in contanti.";
+  }else if(Number(b.paid_cents??(b.total_cents-(b.discount_cents||0)))>0){
+   receiptTitle="Ricevuta del pagamento online";
+   receiptText="Dovresti ricevere una seconda e-mail da Stripe con la ricevuta del pagamento, all’indirizzo usato per pagare. Se non l’hai ancora ricevuta, controlla anche la cartella spam e contattaci se necessario.";
+  }else{
+   receiptTitle="Pagamento confermato senza addebito";
+   receiptText="Il codice sconto ha coperto l’intero importo. Non è stato effettuato alcun addebito e non è prevista una ricevuta di pagamento Stripe.";
+  }
+ }
+ if(!admin&&j.kind==="cancelled"&&b.payment_state==="paid"&&Number(b.paid_cents??(b.total_cents-(b.discount_cents||0)))>0){
+  receiptTitle="Pagamento già registrato";
+  receiptText="L’annullamento della prenotazione non comporta un rimborso automatico. Per informazioni su eventuali rimborsi, contattaci.";
+ }
+ const receiptBox=receiptTitle?'<div style="background:#fff;border:1px solid #c8bdf3;border-radius:12px;padding:16px;margin:22px 0 0"><strong style="font-size:15px;color:#202832">'+esc(receiptTitle)+'</strong><p style="font-size:14px;line-height:1.55;margin:7px 0 0;color:#363047">'+esc(receiptText)+'</p></div>':"";
  const url=admin?SITE+"dashboard.html":"https://carlomes.shop/";
  const action=admin?"Apri DJ Manager":"Torna allo shop";
- const html='<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#cec6fb;color:#202832;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#cec6fb"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" style="max-width:620px;background:#fffdf8;border-radius:20px;overflow:hidden" cellspacing="0" cellpadding="0"><tr><td align="center" style="background:#ffe29a;padding:20px"><img src="'+SITE+'logo.png" width="58" height="58" alt="Carlo.Mes" style="display:block;border-radius:8px"><div style="font-size:15px;font-weight:bold;margin-top:8px">Carlo.Mes DJ</div></td></tr><tr><td style="background:#ef898e;text-align:center;padding:11px 15px;font-size:13px;font-weight:bold">'+esc(test?"Notifiche attive":j.kind==="cancelled"?"Aggiornamento evento":"Prenotazioni eventi")+'</td></tr><tr><td style="padding:28px 24px"><h1 style="font-size:28px;line-height:1.15;margin:0 0 18px;font-weight:800;color:#202832">'+esc(title)+'</h1><p style="font-size:16px;line-height:1.5;margin:0 0 20px">'+(test?"Ciao Carlo!":admin?"Ciao Carlo!":"Ciao "+esc(b.first_name)+"!")+' '+esc(intro)+'</p>'+(rows?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;border-collapse:collapse;font-size:14px">'+rows+'</table>':'')+'<p style="margin:26px 0 10px"><a href="'+url+'" style="display:inline-block;background:#202832;color:#fff;text-decoration:none;padding:14px 23px;border-radius:30px;font-weight:bold;font-size:15px">'+action+'</a></p><p style="font-size:12px;color:#625b72;line-height:1.5;margin:20px 0 0">'+(admin?"Notifica di servizio Carlo.Mes DJ.":"Per informazioni su tutti gli eventi, visita carlomes.shop. Questa è una notifica automatica relativa alla tua prenotazione, non una fattura.")+'</p></td></tr><tr><td align="center" style="padding:16px 12px;background:#fff0c8;font-size:12px;color:#625b72">Carlo.Mes DJ · carlomes.shop</td></tr></table></td></tr></table></body></html>';
- const text=title+"\n\n"+intro+"\n\n"+fields.map(([l,v])=>l+": "+v).join("\n")+"\n\n"+action+": "+url;
+ const html='<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#ffffff;color:#202832;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#ffffff"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" style="max-width:620px;background:#e5e0fc;border-radius:20px;overflow:hidden" cellspacing="0" cellpadding="0"><tr><td align="center" style="background:#ffe29a;padding:20px"><img src="'+SITE+'logo.png" width="58" height="58" alt="Carlo.Mes" style="display:block;border-radius:8px"><div style="font-size:15px;font-weight:bold;margin-top:8px">Carlo.Mes DJ</div></td></tr><tr><td style="background:#ef898e;text-align:center;padding:11px 15px;font-size:13px;font-weight:bold">'+esc(test?"Notifiche attive":j.kind==="cancelled"?"Aggiornamento evento":"Prenotazioni eventi")+'</td></tr><tr><td style="padding:28px 24px"><h1 style="font-size:28px;line-height:1.15;margin:0 0 18px;font-weight:800;color:#202832">'+esc(title)+'</h1><p style="font-size:16px;line-height:1.5;margin:0 0 20px">'+(test?"Ciao Carlo!":admin?"Ciao Carlo!":"Ciao "+esc(b.first_name)+"!")+' '+esc(intro)+'</p>'+(rows?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;border-collapse:collapse;font-size:14px">'+rows+'</table>':'')+receiptBox+'<p style="margin:26px 0 10px"><a href="'+url+'" style="display:inline-block;background:#202832;color:#fff;text-decoration:none;padding:14px 23px;border-radius:30px;font-weight:bold;font-size:15px">'+action+'</a></p><p style="font-size:12px;color:#625b72;line-height:1.5;margin:20px 0 0">'+(admin?"Notifica di servizio Carlo.Mes DJ.":"Per informazioni su tutti gli eventi, visita carlomes.shop. Questa è una notifica automatica relativa alla tua prenotazione, non una fattura.")+'</p></td></tr><tr><td align="center" style="padding:16px 12px;background:#fff0c8;font-size:12px;color:#625b72">Carlo.Mes DJ · carlomes.shop</td></tr></table></td></tr></table></body></html>';
+ const text=title+"\n\n"+intro+"\n\n"+fields.map(([l,v])=>l+": "+v).join("\n")+(receiptTitle?"\n\n"+receiptTitle+"\n"+receiptText:"")+"\n\n"+action+": "+url;
  return {subject,html,text,to:admin?c.admin:String(b.email||"")};
 }
 async function finish(j:any,patch:any){
@@ -111,3 +130,4 @@ Deno.serve(async(req)=>{
   return json({error:"Servizio e-mail temporaneamente non disponibile."},500);
  }
 });
+

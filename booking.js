@@ -204,6 +204,7 @@ function clearPending(id){const p=pendingCheckout();if(!id||p?.id===id)sessionSt
 function returnView(){busy=false;back.disabled=false;next.disabled=false;nav.hidden=true;$("#progress").hidden=true;$(".hero").hidden=true;$("#live-summary").hidden=true;$(".booking-layout").classList.add("single");displayErr("");window.scrollTo(0,0)}
 function confirmView(b){
  returnView();
+ if(b.status==="cancelled"){return cancelledView(b)}
  if(b.status!=="confirmed"){return returnMessage("failed",b.id,null)}
  clearPending(b.id);
  const cash=b.payment==="cash",test=b.payment_state==="test_paid",paid=b.paid_cents??b.total_cents,discount=b.discount_cents||0;
@@ -214,6 +215,11 @@ function confirmView(b){
   const showWhatsApp=(number)=>{const a=$("#confirmation-whatsapp"),link=businessWhatsApp(number,b);if(a&&link){a.href=link;a.hidden=false}};
   if(settings)showWhatsApp(settings.whatsapp);else api("config").then(c=>showWhatsApp(c.whatsapp)).catch(()=>{});
  }else document.querySelector(".confirmation-actions").hidden=true;
+}
+function cancelledView(b){
+ returnView();clearPending(b.id);
+ const paid=b.payment_state==="paid",amount=paid?money(b.paid_cents??b.total_cents-(b.discount_cents||0)):"";
+ content.innerHTML='<div class="confirm-view return-panel"><div class="return-status warning">×</div><h2>Prenotazione annullata</h2><p class="muted">La prenotazione non è più attiva.'+(paid?" Il pagamento registrato è di "+esc(amount)+". Per informazioni sul pagamento o eventuali rimborsi contatta Carlo.Mes.":" Per informazioni contatta Carlo.Mes.")+'</p><div class="reference">'+esc(b.code)+'</div><a class="button shop-return" href="https://carlomes.shop">← Torna allo shop</a></div>';
 }
 async function restartCheckout(id,keepDraft){
  ++returnGeneration;
@@ -243,7 +249,8 @@ async function statusReturn(id,token,returned){
  const b=await api(cancelling?"cancel_checkout":"status",{id,token});
  if(generation!==returnGeneration)return;
  if(b.status==="confirmed"){confirmView(b);return}
- if(b.status==="payment_failed"||b.status==="cancelled"){returnMessage("failed",id,token);return}
+ if(b.status==="cancelled"){cancelledView(b);return}
+ if(b.status==="payment_failed"){returnMessage("failed",id,token);return}
  if(b.checkout_status==="open"&&!cancelling){returnMessage("pending",id,token);const button=$("#check-payment");if(button){button.textContent="Annulla pagamento";button.onclick=()=>statusReturn(id,token,"cancel")}return}
  returnMessage("pending",id,token);
  }catch(e){if(generation!==returnGeneration)return;returnMessage(cancelling?"cancel":"pending",id,token);displayErr(e.message)}
@@ -257,4 +264,5 @@ async function init(){
 }
 window.addEventListener("pageshow",e=>{if(e.persisted){busy=false;back.disabled=false;next.disabled=false;const p=pendingCheckout();if(p)statusReturn(p.id,p.token,"cancel");else if(!nav.hidden)draw()}});
 init();
+
 

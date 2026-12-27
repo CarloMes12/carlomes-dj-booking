@@ -7,7 +7,7 @@ function downloadDocument(data,type,filename){
 function bookingPackage(b){return PACKAGES.find(p=>p.id===b.package_id)?.name||b.package_id||"Pacchetto DJ"}
 function bookingPaid(b){return b.payment_state==="paid"?Number(b.paid_cents??(b.total_cents-(b.discount_cents||0))):0}
 function bookingDue(b){return b.status==="confirmed"&&b.payment==="cash"&&b.payment_state==="due"?Number(b.total_cents-(b.discount_cents||0)):0}
-function paymentDescription(b){return b.status!=="confirmed"?"Non confermata":b.payment_state==="paid"?"Pagamento approvato":b.payment==="cash"?"Contanti da incassare":"In verifica"}
+function paymentDescription(b){return b.status==="cancelled"?(b.payment_state==="paid"?"Annullata - incasso registrato":"Annullata"):b.status!=="confirmed"?"Non confermata":b.payment_state==="paid"?"Pagamento approvato":b.payment==="cash"?"Contanti da incassare":"In verifica"}
 function pdfLiteral(text){
  const windows={"€":128,"’":146,"‘":145,"“":147,"”":148,"–":150,"—":151,"…":133,"œ":156,"Œ":140,"™":153,"•":149};
  return "("+Array.from(String(text??"").replace(/\s+/g," ")).map(c=>{const n=windows[c]??c.charCodeAt(0);if(n>=32&&n<=126&&!["(",")","\\"].includes(c))return c;if(n>=32&&n<=255)return "\\"+n.toString(8).padStart(3,"0");return "?"}).join("")+")";
@@ -63,3 +63,4 @@ function bookingCalendar(b){
 }
 function saveBookingCalendar(b){downloadDocument(bookingCalendar(b),"text/calendar;charset=utf-8","CarloMes-"+b.code+".ics")}
 function businessWhatsApp(number,b){return /^([1-9]\d{7,14})$/.test(number||"")?"https://wa.me/"+number+"?text="+encodeURIComponent("Ciao Carlo! Ti contatto per la prenotazione "+b.code+"."):""}
+

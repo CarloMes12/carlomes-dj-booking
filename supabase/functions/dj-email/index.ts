@@ -1,10 +1,10 @@
 // Server-only transactional booking email worker. No Stripe changes.
-import { db, rpc, eq, adminUser, DBError } from "../_shared/db.ts";
+import { db, rpc, eq, adminUser, DBError, serverKey } from "../_shared/db.ts";
 const SITE = "https://carlomes12.github.io/carlomes-dj-booking/";
 const ORIGIN = new URL(SITE).origin;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PACKAGE: Record<string,string> = {music:"Solo Musica",karaoke:"Musica + Karaoke",full:"Tutto Compreso"};
-const titles: Record<string,string> = {confirmation:"Prenotazione confermata",payment:"Pagamento approvato",modified:"Prenotazione aggiornata",cancelled:"Prenotazione annullata",reminder7:"La festa è tra 7 giorni!",reminder48:"Promemoria: festa tra 48 ore",reminder24:"Ci siamo: la festa è domani!",resend:"Conferma della prenotazione",test:"E-mail configurate correttamente"};
+const titles: Record<string,string> = {confirmation:"Prenotazione confermata",payment:"Pagamento approvato",modified:"Prenotazione aggiornata",cancelled:"Prenotazione annullata",reminder7:"La festa è tra 7 giorni!",reminder48:"Promemoria: festa tra 48 ore",reminder24:"Ci siamo: la festa è domani!",resend:"Conferma della prenotazione",test:"E-mail configurate correttamente",review:"Com’è andata la festa?"};
 const esc=(x:unknown)=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]||c));
 const money=(n:unknown)=>new Intl.NumberFormat("it-IT",{style:"currency",currency:"EUR"}).format(Number(n||0)/100);
 const date=(v:string)=>new Intl.DateTimeFormat("it-IT",{dateStyle:"full",timeZone:"UTC"}).format(new Date(v+"T12:00:00Z"));
@@ -22,11 +22,12 @@ function render(j:any,c:ReturnType<typeof config>){
  const title=titles[j.kind]||"Aggiornamento prenotazione";
  const name=[b.first_name,b.last_name].filter(Boolean).join(" ");
  const subject=test?"Carlo.Mes DJ • E-mail attive":(admin&&j.kind==="confirmation"?"Nuova festa prenotata":title)+" · "+b.code;
- const intro=test?"Il collegamento a Resend funziona. Le e-mail automatiche e i promemoria delle feste sono pronti.":admin?
+ const intro=j.kind==="review"?"Grazie per aver festeggiato con Carlo.Mes! Ti va di lasciare una recensione? Bastano pochi secondi: le tue valutazioni saranno visibili soltanto al gestore del servizio.":test?"Il collegamento a Resend funziona. Le e-mail automatiche e i promemoria delle feste sono pronti.":admin?
  (j.kind==="reminder48"?"Tra 48 ore hai questa festa in programma. Ecco tutti i dettagli.":j.kind==="confirmation"?"Hai ricevuto una nuova prenotazione confermata.":j.kind==="payment"?"Il pagamento è stato registrato.":j.kind==="cancelled"?"La prenotazione è stata annullata.":"Ecco i dati aggiornati della festa."):
  (j.kind==="confirmation"||j.kind==="resend"?"La tua festa è prenotata! Trovi qui tutti i dettagli della conferma.":j.kind==="payment"?"Il pagamento della tua festa è stato approvato.":j.kind==="cancelled"?"La tua prenotazione è stata annullata. Se hai bisogno di informazioni, contattaci.":j.kind==="modified"?"I dettagli della tua prenotazione sono stati aggiornati. Controlla il riepilogo.":j.kind==="reminder7"?"Manca una settimana alla tua festa! Ecco il tuo riepilogo.":"Manca solo un giorno alla tua festa! Ecco il tuo riepilogo.");
  let fields:[string,string][]=[];
- if(!test){
+ if(j.kind==="review"){fields=[["Data della festa",date(b.event_date)],["Pacchetto",PACKAGE[b.package_id]||val(b.package_id)]];}
+ if(!test&&j.kind!=="review"){
  const total=Number(b.total_cents||0),discount=Number(b.discount_cents||0),paid=b.payment_state==="paid"?Number(b.paid_cents??total-discount):0;
  fields=[["Codice prenotazione",val(b.code)],["Cliente",val(name)],["Data",date(b.event_date)],["Orario",time(b.start_time)+" – "+time(b.end_time)+(b.end_next_day?" (giorno seguente)":"")],["Tipo di festa",val(b.event_type)],["Indirizzo",val(b.address)]];
  if(b.venue)fields.push(["Locale",val(b.venue)]);
@@ -61,8 +62,8 @@ function render(j:any,c:ReturnType<typeof config>){
   receiptText="L’annullamento della prenotazione non comporta un rimborso automatico. Per informazioni su eventuali rimborsi, contattaci.";
  }
  const receiptBox=receiptTitle?'<div style="background:#fff;border:1px solid #c8bdf3;border-radius:12px;padding:16px;margin:22px 0 0"><strong style="font-size:15px;color:#202832">'+esc(receiptTitle)+'</strong><p style="font-size:14px;line-height:1.55;margin:7px 0 0;color:#363047">'+esc(receiptText)+'</p></div>':"";
- const url=admin?SITE+"dashboard.html":j.portal_url||"https://carlomes.shop/";
- const action=admin?"Apri DJ Manager":j.portal_url?"Consulta la tua prenotazione":"Torna allo shop";
+ const url=j.kind==="review"?SITE+"recensione.html#"+j.payload.review_token:admin?SITE+"dashboard.html":j.portal_url||"https://carlomes.shop/";
+ const action=j.kind==="review"?"Lascia la tua recensione":admin?"Apri DJ Manager":j.portal_url?"Consulta la tua prenotazione":"Torna allo shop";
  const termsBox=!admin&&["confirmation","resend"].includes(j.kind)&&j.accepted_terms?'<div style="background:#fff;border:1px solid #c8bdf3;border-radius:12px;padding:14px;margin:15px 0 0"><strong>Condizioni di annullamento accettate</strong><p style="font-size:13px;line-height:1.55;white-space:pre-line">'+esc(j.accepted_terms)+'</p></div>':"";
  const html='<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#ffffff;color:#202832;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#ffffff"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" style="max-width:620px;background:#e5e0fc;border-radius:20px;overflow:hidden" cellspacing="0" cellpadding="0"><tr><td align="center" style="background:#ffe29a;padding:20px"><img src="'+SITE+'logo.png" width="58" height="58" alt="Carlo.Mes" style="display:block;border-radius:8px"><div style="font-size:15px;font-weight:bold;margin-top:8px">Carlo.Mes DJ</div></td></tr><tr><td style="background:#ef898e;text-align:center;padding:11px 15px;font-size:13px;font-weight:bold">'+esc(test?"Notifiche attive":j.kind==="cancelled"?"Aggiornamento evento":"Prenotazioni eventi")+'</td></tr><tr><td style="padding:28px 24px"><h1 style="font-size:28px;line-height:1.15;margin:0 0 18px;font-weight:800;color:#202832">'+esc(title)+'</h1><p style="font-size:16px;line-height:1.5;margin:0 0 20px">'+(test?"Ciao Carlo!":admin?"Ciao Carlo!":"Ciao "+esc(b.first_name)+"!")+' '+esc(intro)+'</p>'+(rows?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;border-collapse:collapse;font-size:14px">'+rows+'</table>':'')+receiptBox+termsBox+'<p style="margin:26px 0 10px"><a href="'+url+'" style="display:inline-block;background:#202832;color:#fff;text-decoration:none;padding:14px 23px;border-radius:30px;font-weight:bold;font-size:15px">'+action+'</a></p><p style="font-size:12px;color:#625b72;line-height:1.5;margin:20px 0 0">'+(admin?"Notifica di servizio Carlo.Mes DJ.":"Per informazioni su tutti gli eventi, visita carlomes.shop. Questa è una notifica automatica relativa alla tua prenotazione, non una fattura.")+'</p></td></tr><tr><td align="center" style="padding:16px 12px;background:#fff0c8;font-size:12px;color:#625b72">Carlo.Mes DJ · carlomes.shop</td></tr></table></td></tr></table></body></html>';
  const text=title+"\n\n"+intro+"\n\n"+fields.map(([l,v])=>l+": "+v).join("\n")+(receiptTitle?"\n\n"+receiptTitle+"\n"+receiptText:"")+(j.accepted_terms&&!admin&&["confirmation","resend"].includes(j.kind)?"\n\nCondizioni di annullamento: "+j.accepted_terms:"")+"\n\n"+action+": "+url;
@@ -125,6 +126,8 @@ async function worker(req:Request){
  if(key.length<50||key.length>100)return json({error:"Non autorizzato."},403);
  const jobs=await rpc("dj_email_claim",{p_key:key});
  if(!Array.isArray(jobs))return json({error:"Non autorizzato."},403);
+ // A review scheduling failure must not block other transactional messages. New jobs are picked on the next minute.
+ try{await rpc("dj_review_schedule",{});}catch{console.error("Review scheduling failed");}
  const c=config();
  let sent=0,failed=0,retried=0;
  for(const j of jobs){
@@ -132,7 +135,10 @@ async function worker(req:Request){
   try{
    if(!c.ready){reason="Configurazione e-mail incompleta";transient=false;}
    else{
-    if(j.audience==="customer"&&j.booking_id){
+    if(j.kind==="review"){
+      const token=j.payload?.review_token;
+      if(j.audience!=="customer"||!UUID.test(j.booking_id||"")||!UUID.test(token||"")||await rpc("dj_review_mail_valid",{p_id:j.booking_id,p_token:token})!==true){await finish(j,{status:"skipped",last_error:"Recensione non più richiesta"});continue;}
+    }else if(j.audience==="customer"&&j.booking_id){
       const rows=await db("dj_bookings?select=portal_token,email,accepted_terms&status=in.(confirmed,cancelled)&id="+eq(j.booking_id)+"&limit=1");
       const b=rows[0];if(!b||b.email!==j.payload?.email){await finish(j,{status:"skipped",last_error:"Contatto cambiato"});continue;}
       if(UUID.test(b.portal_token)){j.portal_url=SITE+"prenotazione.html#"+b.portal_token;j.accepted_terms=b.accepted_terms;}
@@ -158,14 +164,29 @@ async function worker(req:Request){
  try{await pollDelivery(c);}catch{/* Delivery lookup never interrupts transactional mail. */}
  return json({processed:jobs.length,sent,failed,retried});
 }
+async function reviewRequest(req:Request,p:any){
+ const ip=(req.headers.get("cf-connecting-ip")||req.headers.get("x-forwarded-for")?.split(",")[0]||"unknown").trim().slice(0,100);
+ const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(serverKey()+"|"+ip));
+ const fp=Array.from(new Uint8Array(hash)).map(x=>x.toString(16).padStart(2,"0")).join("");
+ const submit=p.action==="review_submit";
+ if(await rpc("dj_rate",{p_fingerprint:fp,p_action:p.action,p_limit:submit?30:120,p_seconds:3600})!==true)return json({error:"Troppe richieste. Riprova tra poco."},429);
+ if(typeof p.token!=="string"||!UUID.test(p.token))return json({error:"Questo link di recensione non è valido."},404);
+ if(!submit){const view=await rpc("dj_review_read",{p_token:p.token});return view?json(view):json({error:"Questo link non è più disponibile."},404);}
+ const keys=["reliability","punctuality","entertainment","music","audio"];
+ if(!keys.every(k=>Number.isInteger(p[k])&&p[k]>=1&&p[k]<=5)||typeof p.comment!=="string"||p.comment.length>1000)return json({error:"Seleziona da 1 a 5 stelle per ogni categoria e inserisci al massimo 1000 caratteri."},400);
+ const result=await rpc("dj_review_submit",{p_token:p.token,p_reliability:p.reliability,p_punctuality:p.punctuality,p_entertainment:p.entertainment,p_music:p.music,p_audio:p.audio,p_comment:p.comment});
+ return !result?json({error:"Questo link non è più disponibile."},404):result.invalid?json({error:"Controlla i dati inseriti."},400):json(result);
+}
 Deno.serve(async(req)=>{
  if(req.method==="OPTIONS")return json({});
  if(req.method!=="POST")return json({error:"Metodo non consentito."},405);
  try{
   if(new URL(req.url).pathname.endsWith("/resend"))return await resendWebhook(req);
   if(req.headers.has("x-dj-worker"))return await worker(req);
-  if(!await adminUser(req))return json({error:"Accesso riservato."},403);
   const p=await req.json().catch(()=>({}));
+  if(p&&["review_get","review_submit"].includes(p.action))return await reviewRequest(req,p);
+  if(!await adminUser(req))return json({error:"Accesso riservato."},403);
+  if(p?.action==="review_admin"){const offset=p.offset??0;if(!Number.isInteger(offset)||offset<0||offset>100000)return json({error:"Pagina non valida."},400);return json(await rpc("dj_review_admin",{p_offset:offset}));}
   if(p.action==="history"){
    let query="dj_email_jobs?select=id,booking_id,kind,audience,status,attempts,created_at,available_at,sent_at,last_error,delivery_status,delivery_checked_at,delivery_event_at&order=created_at.desc&limit=100";
    if(p.booking_id){if(!UUID.test(p.booking_id))return json({error:"Prenotazione non valida."},400);query+="&booking_id="+eq(p.booking_id);}
